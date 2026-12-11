@@ -89,3 +89,5 @@ npm --prefix web run build
 ## Kit du hackathon
 
 [Sujet](BRIEF.md) · [Architecture de référence](ARCHITECTURE.md) · [Données](DATASETS.md) · [Évaluation](EVALUATION.md) · [Rendu](SUBMISSION.md)
+
+[Rapport PDF de l’équipe APOLLO](report/APOLLO-VeriClaim-Report.pdf)
