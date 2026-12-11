@@ -31,6 +31,10 @@ Le service génère la clé de l’agent au démarrage. Lire la clé depuis le c
 docker compose exec web cat /app/runs/reviewer-key.txt
 ```
 
+Pour la démo lancée directement depuis Python, ouvrir `runs/reviewer-key.txt` dans le projet. La clé est générée au premier démarrage.
+
+Pour inspecter PostgreSQL depuis la machine locale, utiliser `127.0.0.1:55432`, la base et l’utilisateur `vericlaim`, et le mot de passe généré dans `.env`. La revue des dossiers se fait depuis l’interface web.
+
 `docker compose down` arrête les services et conserve les dossiers. Si le port 8765 est occupé, définir `VERICLAIM_PORT` dans `.env`. En cas d’échec au démarrage, consulter `docker compose ps` et `docker compose logs web db`. Réutiliser le mot de passe du volume PostgreSQL existant.
 
 Les checkpoints sont montés en lecture seule depuis `models/`. Pour sélectionner un autre dossier local, définir `VERICLAIM_MODEL_DIR` dans `.env`. Une photo déposée sans modèle utilisable est envoyée en revue humaine. Le formulaire et le devis restent disponibles.
