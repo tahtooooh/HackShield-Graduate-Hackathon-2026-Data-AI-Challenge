@@ -98,9 +98,10 @@ et les principes de formulaire et recapitulatif du [GOV.UK Design System](https:
 
 Les checkpoints d'APOLLO dans [models/](models/) permettent de lancer les deux
 modeles depuis le fork. La configuration CPU ci-dessous a ete verifiee avec
-Python 3.13. Au premier lancement, TorchVision telecharge les couches figees
-de ResNet-18 depuis sa source officielle et les met en cache. Les fichiers d'entrainement originaux
-sont decrits dans [training/README.md](training/README.md).
+Python 3.13. Au premier lancement, TorchVision telecharge les poids officiels
+de ResNet-18 et les met en cache pour reconstruire le premier bloc fige.
+Le checkpoint de dommage a ete ajuste sur GPU et fonctionne sur CPU pour la
+demo. La procedure est decrite dans [training/README.md](training/README.md).
 
 ```powershell
 py -3.13 -m venv .venv-vision-torch

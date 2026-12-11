@@ -326,9 +326,12 @@ def _extract_damage_photo(
         confidence=prediction["mean_pixel_score"],
         kind="damage_prediction",
         model=prediction["model"],
+        image_size=prediction.get("image_size"),
         findings=prediction["findings"],
         mask_png=prediction["mask_png"],
         foreground_threshold=prediction.get("foreground_threshold", 0.0),
+        horizontal_flip_tta=prediction.get("horizontal_flip_tta", False),
+        class_score_cutoffs=prediction.get("class_score_cutoffs"),
         confidence_method="mean of the model's highest class score across image pixels",
     )
 

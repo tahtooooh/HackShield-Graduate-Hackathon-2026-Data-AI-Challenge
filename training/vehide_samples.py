@@ -6,9 +6,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 
-def load_sample(path: Path, labels: Path, size: int) -> tuple[np.ndarray, np.ndarray]:
+def load_sample(path: Path, labels: Path, size: int, *, fast_jpeg: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Return an RGB image in [0, 1] and a flat class mask with background ID 0."""
     with Image.open(path) as original:
+        if fast_jpeg and original.format == "JPEG":
+            original.draft("RGB", (size * 2, size * 2))
         image = ImageOps.exif_transpose(original).convert("RGB").resize((size, size))
     mask = Image.new("L", (size, size))
     draw = ImageDraw.Draw(mask)

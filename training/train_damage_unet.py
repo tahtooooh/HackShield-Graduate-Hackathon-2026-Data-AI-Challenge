@@ -16,6 +16,13 @@ from training.vehide_samples import load_sample
 FROZEN_ENCODER_PREFIXES = ("encoder.0.", "encoder.1.")
 
 
+def frozen_encoder_prefixes(checkpoint: dict) -> tuple[str, ...]:
+    """Identify the encoder stages a compact checkpoint can omit."""
+    if checkpoint.get("fine_tuned_encoder_stages") == [1, 2]:
+        return ("encoder.0.",)
+    return FROZEN_ENCODER_PREFIXES
+
+
 def _block(in_channels: int, out_channels: int) -> nn.Sequential:
     return nn.Sequential(
         nn.Conv2d(in_channels, out_channels, 3, padding=1),
@@ -171,7 +178,8 @@ def _segmentation_metrics(confusion: torch.Tensor, classes: list[str]) -> dict:
 
 @torch.inference_mode()
 def _evaluate_thresholds(
-    model: nn.Module, loader: DataLoader, classes: list[str], thresholds: tuple[float, ...]
+    model: nn.Module, loader: DataLoader, classes: list[str], thresholds: tuple[float, ...],
+    *, flip_tta: bool = False,
 ) -> dict[float, dict]:
     """Score confidence cutoffs on the same set of predicted masks."""
     model.eval()
@@ -179,6 +187,11 @@ def _evaluate_thresholds(
     confusion = {threshold: torch.zeros((count, count), dtype=torch.int64) for threshold in thresholds}
     for *inputs, targets in loader:
         logits = _forward(model, inputs)
+        if flip_tta:
+            flipped = _forward(model, [tensor.flip(-1) for tensor in inputs]).flip(-1)
+            logits = (logits + flipped) * 0.5
+        if not torch.isfinite(logits).all():
+            raise ValueError("The checkpoint produced non-finite validation scores.")
         if thresholds == (0.0,):
             scores, predicted = None, logits.argmax(dim=1)
         else:
@@ -186,13 +199,16 @@ def _evaluate_thresholds(
         actual = count * targets.long().flatten()
         for threshold in thresholds:
             labels = predicted.masked_fill(scores < threshold, 0) if threshold else predicted
+            if labels.shape[-2:] != targets.shape[-2:]:
+                labels = F.interpolate(labels[:, None].float(), size=targets.shape[-2:], mode="nearest")[:, 0].long()
             pairs = actual + labels.flatten()
             confusion[threshold] += torch.bincount(pairs, minlength=count**2).reshape(count, count)
     return {threshold: _segmentation_metrics(matrix, classes) for threshold, matrix in confusion.items()}
 
 
-def _evaluate(model: nn.Module, loader: DataLoader, classes: list[str], threshold: float = 0.0) -> dict:
-    return _evaluate_thresholds(model, loader, classes, (threshold,))[threshold]
+def _evaluate(model: nn.Module, loader: DataLoader, classes: list[str], threshold: float = 0.0,
+              *, flip_tta: bool = False) -> dict:
+    return _evaluate_thresholds(model, loader, classes, (threshold,), flip_tta=flip_tta)[threshold]
 
 
 def _foreground_dice_loss(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:

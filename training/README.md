@@ -55,6 +55,39 @@ python -m training.tune_damage_threshold --validation-data data/raw/vehide-trans
 python -m training.evaluate_damage --data data/raw/vehide-refit --exclude-validation data/raw/vehide-fusion-check --output runs/refit-verification/damage-comparison.json runs/damage-resnet18/best.pt runs/damage-resnet18-finetuned/calibrated.pt
 ```
 
+### Fine-tuning with a 2 GB GPU
+
+Cache the converted photos once at 160 px. Training reads batches from disk
+and applies the same rotation and flip to each photo and mask. The GPU pass
+updates the last two encoder stages. Gradient accumulation keeps batches
+small enough for a laptop GPU. Use a CUDA build of PyTorch and TorchVision.
+FP32 is the default. The FP16 trial on the MX450 produced non-finite loss.
+
+```powershell
+python -m training.prepare_vehide --source "kaggle data" --output data/raw/vehide-gpu --val-limit 704
+python -m training.cache_damage --train-data data/raw/vehide-gpu --validation-data data/raw/vehide-fusion-check --output runs/damage-gpu-cache-160 --size 160
+python -m training.finetune_damage_gpu --device cpu --cache runs/damage-gpu-cache-160 --init-checkpoint runs/damage-resnet18-finetuned/calibrated.pt --output runs/damage-scale-warmup --epochs 2 --max-train-photos 4096 --encoder-stages 1 --batch-size 8 --accumulate 2 --threads 6 --learning-rate 0.00036
+python -m training.finetune_damage_gpu --device cuda --precision fp32 --cache runs/damage-gpu-cache-160 --init-checkpoint runs/damage-scale-warmup/best.pt --output runs/damage-mx450-fp32 --epochs 1 --encoder-stages 2 --batch-size 12 --accumulate 2 --threads 3 --learning-rate 0.00027
+python -m training.tune_damage_threshold --validation-data data/raw/vehide-fusion-check --checkpoint runs/damage-mx450-fp32/best.pt --output runs/damage-mx450-fp32/calibrated.pt --try-flip --class-cutoffs
+python -m training.evaluate_damage --data data/raw/vehide-gpu --exclude-validation data/raw/vehide-refit --reference-size 160 --output runs/damage-quality-check/heldout-comparison.json runs/damage-resnet18-finetuned/calibrated.pt runs/damage-mx450-fp32/calibrated.pt
+```
+
+The CUDA command uses the full cache. For a shorter trial, set
+`--max-train-photos` and lower `--batch-size` if GPU memory runs out.
+
+Select checkpoints, confidence cutoffs and flip averaging on validation. The
+held-out comparison excludes earlier validation images by filename and exact
+file content. Both checkpoints are scored against the same 160 px masks.
+
+An optional XGBoost experiment refines the U-Net's pixel scores using nearby
+predictions and color. It trains on VehiDE training photos outside the set used
+to fit the frozen U-Net and serves predictions on CPU. Its validation report records the
+actual CUDA device and the score with and without refinement.
+
+```powershell
+python -m training.train_damage_refiner --data data/raw/vehide-gpu --exclude-training data/raw/vehide-refit --validation data/raw/vehide-fusion-check --checkpoint runs/damage-resnet18-finetuned/calibrated.pt --output runs/damage-cuda-refiner --photos 1200 --trees 90
+```
+
 YOLO predicts individual damage instances. Use the same split to compare YOLO
 runs. Its mask mAP and the semantic models' pixel IoU measure different tasks.
 
@@ -106,7 +139,7 @@ the prototype. The exporter verifies the untouched encoder blocks against
 TorchVision and packages the fine-tuned tensors and the fraud runtime settings.
 
 ```powershell
-python -m training.export_demo_models --damage runs/damage-resnet18-finetuned/calibrated.pt --fraud runs/fraud-refit/fraud.joblib --output runs/demo-export
+python -m training.export_demo_models --damage runs/damage-mx450-fp32/calibrated.pt --fraud runs/fraud-refit/fraud.joblib --output runs/demo-export
 ```
 
 The checked-in [models/](../models/) directory contains the selected export.

@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageOps
 import torch
 
-from training.train_damage_unet import DamageUNet, FROZEN_ENCODER_PREFIXES, TransferDamageUNet
+from training.train_damage_unet import DamageUNet, TransferDamageUNet, frozen_encoder_prefixes
 from vericlaim.settings import DAMAGE_LABELS
 
 
@@ -21,8 +21,16 @@ class DamagePredictor:
         self.classes = saved["classes"]
         self.size = saved["image_size"]
         self.foreground_threshold = float(saved.get("foreground_threshold", 0.0))
+        self.horizontal_flip_tta = bool(saved.get("horizontal_flip_tta", False))
+        cutoffs = saved.get("class_score_cutoffs")
+        self.class_score_cutoffs = tuple(float(value) for value in cutoffs) if cutoffs is not None else None
         if not 0 <= self.foreground_threshold < 1:
             raise ValueError("The checkpoint has an invalid foreground threshold.")
+        if self.class_score_cutoffs is not None and (
+            len(self.class_score_cutoffs) != len(self.classes)
+            or any(not 0 <= value < 1 for value in self.class_score_cutoffs)
+        ):
+            raise ValueError("The checkpoint has an invalid set of per-class cutoffs.")
         if (
             len(self.classes) != len(DAMAGE_LABELS) + 1
             or self.classes[0] != "background"
@@ -48,12 +56,33 @@ class DamagePredictor:
             self.model.load_state_dict(saved["state_dict"])
         else:
             # Rebuild the unchanged blocks from the named TorchVision artifact.
-            frozen_keys = {name for name in self.model.state_dict() if name.startswith(FROZEN_ENCODER_PREFIXES)}
+            prefixes = frozen_encoder_prefixes(saved)
+            frozen_keys = {name for name in self.model.state_dict() if name.startswith(prefixes)}
             trained_keys = self.model.state_dict().keys() - frozen_keys
             if saved["state_dict"].keys() != trained_keys:
                 raise ValueError("The checkpoint must include exactly the trained model layers.")
             self.model.load_state_dict(saved["state_dict"], strict=False)
         self.model.eval()
+        self.refiner = None
+        refinement = saved.get("pixel_refiner")
+        if refinement:
+            from vericlaim.pixel_refiner import PixelRefiner
+
+            self.refiner = PixelRefiner(checkpoint.with_name(refinement["file"]), refinement["blend"])
+            self.name += " with GPU-trained mask refinement"
+
+    def probabilities(self, images: torch.Tensor) -> torch.Tensor:
+        logits = self.model(images)
+        if self.horizontal_flip_tta:
+            logits = (logits + self.model(images.flip(-1)).flip(-1)) * 0.5
+        scores = logits.softmax(dim=1)
+        return self.refiner(images, scores) if self.refiner is not None else scores
+
+    def filter_labels(self, scores: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+        if self.class_score_cutoffs is not None:
+            cutoffs = scores.new_tensor(self.class_score_cutoffs)
+            return labels.masked_fill(scores < cutoffs[labels], 0)
+        return labels.masked_fill(scores < self.foreground_threshold, 0) if self.foreground_threshold else labels
 
     @torch.inference_mode()
     def __call__(self, path: Path) -> dict:
@@ -69,11 +98,10 @@ class DamagePredictor:
         # Match the RGB scaling, orientation, and resize used during training.
         pixels = np.asarray(photo, dtype=np.float32) / 255
         inputs = torch.from_numpy(pixels.transpose(2, 0, 1)).unsqueeze(0)
-        scores, labels = self.model(inputs).softmax(dim=1).max(dim=1)
+        scores, labels = self.probabilities(inputs).max(dim=1)
         if not torch.isfinite(scores).all():
             raise ValueError("The damage model returned invalid pixel scores.")
-        if self.foreground_threshold:
-            labels = labels.masked_fill(scores < self.foreground_threshold, 0)
+        labels = self.filter_labels(scores, labels)
         mask = labels[0].numpy()
         pixel_scores = scores[0].numpy()
         overlay = np.zeros((*mask.shape, 4), dtype=np.uint8)
@@ -98,8 +126,11 @@ class DamagePredictor:
         Image.fromarray(overlay).save(png, format="PNG")
         return {
             "model": self.name,
+            "image_size": self.size,
             "findings": sorted(findings, key=lambda item: -item["pixel_fraction"]),
             "mask_png": b64encode(png.getvalue()).decode("ascii"),
             "mean_pixel_score": float(scores.mean()),
             "foreground_threshold": self.foreground_threshold,
+            "horizontal_flip_tta": self.horizontal_flip_tta,
+            "class_score_cutoffs": dict(zip(self.classes, self.class_score_cutoffs)) if self.class_score_cutoffs else None,
         }
