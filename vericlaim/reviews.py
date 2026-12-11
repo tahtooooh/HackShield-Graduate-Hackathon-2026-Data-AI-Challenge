@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from sqlalchemy import JSON, Column, LargeBinary, MetaData, String, Table
 from sqlalchemy import create_engine, insert, select, update
+from sqlalchemy.engine import URL
 
 
 schema = MetaData()
@@ -28,7 +29,7 @@ def utc_timestamp() -> str:
 class ClaimStore:
     """Use the same review flow with local SQLite or Docker PostgreSQL."""
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str | URL) -> None:
         self.engine = create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
         schema.create_all(self.engine)
 

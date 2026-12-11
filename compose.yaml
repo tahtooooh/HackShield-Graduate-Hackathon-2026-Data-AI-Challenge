@@ -1,13 +1,38 @@
 name: vericlaim
 services:
+  web:
+    build: .
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      VERICLAIM_DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    ports:
+      - "127.0.0.1:${VERICLAIM_PORT:-8765}:8765"
+    volumes:
+      - web-state:/app/runs
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/api/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 12
   db:
     image: postgres:18
     environment:
       POSTGRES_DB: vericlaim
       POSTGRES_USER: vericlaim
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.vericlaim}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${VERICLAIM_DB_PORT:-55432}:5432"
     volumes:
       - claims:/var/lib/postgresql
     healthcheck:
@@ -15,5 +40,9 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+secrets:
+  postgres_password:
+    environment: POSTGRES_PASSWORD
 volumes:
   claims:
+  web-state:

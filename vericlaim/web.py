@@ -11,6 +11,7 @@ from shutil import copyfile
 from tempfile import TemporaryDirectory
 
 from flask import Flask, jsonify, request
+from sqlalchemy.engine import URL
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
@@ -170,7 +171,7 @@ def create_app(
     damage_predictor: Callable[[Path], dict] | None = None,
     *,
     fraud_model: FraudModel | None = None,
-    database_url: str = "sqlite://",
+    database_url: str | URL = "sqlite://",
     reviewer_key: str | None = None,
 ) -> Flask:
     """Build the loopback demo app with the bundled synthetic cases."""
@@ -220,6 +221,12 @@ def create_app(
             fraud_model=fraud_model.describe() if fraud_model is not None else None,
         )
 
+    @app.get("/api/health")
+    def health():
+        with store.engine.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+        return jsonify(status="ok")
+
     @app.post("/api/claims")
     def submit():
         try:
@@ -264,10 +271,27 @@ def _local_reviewer_key() -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
+def _database_url() -> str | URL:
+    override = environ.get("VERICLAIM_DATABASE_URL")
+    if override:
+        return override
+    if password_file := environ.get("VERICLAIM_DATABASE_PASSWORD_FILE"):
+        return URL.create(
+            "postgresql+psycopg",
+            username="vericlaim",
+            password=Path(password_file).read_text(encoding="utf-8").rstrip("\r\n"),
+            host="db",
+            database="vericlaim",
+        )
+    return f"sqlite:///{LOCAL_STATE / 'claims.db'}"
+
+
 def main() -> None:
     """Run the local server and serve the built frontend when available."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--wsgi", action="store_true", help="Serve the app with Waitress.")
     parser.add_argument("--damage-model", type=Path, metavar="CHECKPOINT")
     parser.add_argument("--fraud-model", type=Path, metavar="CHECKPOINT")
     args = parser.parse_args()
@@ -291,10 +315,16 @@ def main() -> None:
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             parser.error(f"Could not load the fraud model: {error}")
     LOCAL_STATE.mkdir(exist_ok=True)
-    database_url = environ.get("VERICLAIM_DATABASE_URL", f"sqlite:///{LOCAL_STATE / 'claims.db'}")
-    create_app(damage_predictor, fraud_model=fraud_model, database_url=database_url, reviewer_key=_local_reviewer_key()).run(
-        host="127.0.0.1", port=args.port
+    app = create_app(
+        damage_predictor, fraud_model=fraud_model,
+        database_url=_database_url(), reviewer_key=_local_reviewer_key(),
     )
+    if args.wsgi:
+        from waitress import serve
+
+        serve(app, host=args.host, port=args.port, max_request_body_size=app.config["MAX_CONTENT_LENGTH"])
+    else:
+        app.run(host=args.host, port=args.port)
 
 
 if __name__ == "__main__":
