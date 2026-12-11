@@ -2,15 +2,23 @@
 
 Prototype de traitement des sinistres automobiles. L’assuré dépose son dossier et suit sa décision. L’agent traite les dossiers en revue humaine ou fraude à partir des preuves et des clauses citées.
 
+| Dépôt d’un sinistre | Revue d’un dossier |
+| --- | --- |
+| [![Formulaire de dépôt avec le cas de collision couvert](docs/screenshots/claimant.png)](docs/screenshots/claimant.png) | [![Espace agent avec les signaux de fraude et les citations](docs/screenshots/reviewer.png)](docs/screenshots/reviewer.png) |
+
 ## Lancer la démo
 
 Avec Docker Desktop ouvert, exécuter depuis la racine du dépôt sous PowerShell.
 
 ```powershell
-if (-not (Test-Path .env.vericlaim)) {
-    ('POSTGRES_PASSWORD=' + [guid]::NewGuid().ToString('N')) | Set-Content -Encoding ascii .env.vericlaim
+if (-not (Test-Path .env)) {
+    if (Test-Path .env.vericlaim) {
+        Copy-Item .env.vericlaim .env
+    } else {
+        ('POSTGRES_PASSWORD=' + [guid]::NewGuid().ToString('N')) | Set-Content -Encoding ascii .env
+    }
 }
-docker compose --env-file .env.vericlaim up --build -d --wait
+docker compose up --build -d --wait
 ```
 
 1. Ouvrir le [formulaire de sinistre](http://127.0.0.1:8765/) et choisir un dossier dans **Sample cases**.
@@ -20,10 +28,12 @@ docker compose --env-file .env.vericlaim up --build -d --wait
 Le service génère la clé de l’agent au démarrage. Lire la clé depuis le conteneur.
 
 ```powershell
-docker compose --env-file .env.vericlaim exec web cat /app/runs/reviewer-key.txt
+docker compose exec web cat /app/runs/reviewer-key.txt
 ```
 
-`docker compose --env-file .env.vericlaim down` arrête les services et conserve les dossiers. Si le port 8765 est occupé, définir `VERICLAIM_PORT` avant le lancement et ouvrir l’interface sur ce port.
+`docker compose down` arrête les services et conserve les dossiers. Si le port 8765 est occupé, définir `VERICLAIM_PORT` dans `.env`. En cas d’échec au démarrage, consulter `docker compose ps` et `docker compose logs web db`. Réutiliser le mot de passe du volume PostgreSQL existant.
+
+Les checkpoints sont montés en lecture seule depuis `models/`. Pour sélectionner un autre dossier local, définir `VERICLAIM_MODEL_DIR` dans `.env`. Une photo déposée sans modèle utilisable est envoyée en revue humaine. Le formulaire et le devis restent disponibles.
 
 ## Architecture
 
@@ -39,15 +49,15 @@ Le service `web` sert React et l’API Flask avec Waitress. Il charge les deux m
 
 [Source draw.io du parcours](docs/diagrams/claim-workflow.drawio)
 
-Le formulaire, le devis et l’analyse de la photo alimentent l’EvidenceStore. L’arbitre lit les preuves structurées et produit une décision dont les citations sont validées. Le score documentaire oriente les contradictions vers la revue fraude. Un désaccord entre le dommage déclaré et le masque, combiné au score du modèle historique, peut déclencher une revue humaine.
+Le formulaire, le devis et l’analyse de la photo alimentent l’EvidenceStore. L’arbitre lit les seules preuves structurées validées. Le score documentaire peut orienter un dossier vers la revue fraude. Une photo contradictoire ou non concluante déclenche une revue humaine en l’absence d’un motif de revue prioritaire. Le score historique reste consultatif.
 
 Les devis acceptés sont des fichiers TXT ou des PDF avec une couche texte. Chaque pièce est limitée à 8 Mo. Le contrat de démonstration et les dossiers fournis sont synthétiques.
 
 ## Vérifier les cas fournis
 
 ```powershell
-docker compose --env-file .env.vericlaim exec web python -m unittest discover -s tests -q
-docker compose --env-file .env.vericlaim exec web python -m vericlaim evaluate --output runs/evaluation
+docker compose exec web python -m unittest discover -s tests -q
+docker compose exec web python -m vericlaim evaluate --output runs/evaluation
 ```
 
 | Cas | Décision attendue | Routage |
@@ -57,7 +67,7 @@ docker compose --env-file .env.vericlaim exec web python -m vericlaim evaluate -
 | Documents contradictoires (`CLM-SYN-003`) | Indéterminé | Revue fraude |
 | Panne mécanique (`CLM-SYN-004`) | Non couvert | Automatique |
 
-Le modèle photo distingue sept types de dommages. Le score IoU moyen est de **30,23 %** sur 256 photos VehiDE tenues à l’écart de l’entraînement et du réglage des seuils.
+Les quatre cas ci-dessus servent à vérifier le flux de développement. Le test final de segmentation utilise 256 autres photos VehiDE. Le modèle photo livré obtient **32,21 % d’IoU moyen** et **47,52 % de Dice moyen**, contre **24,21 %** et **37,58 %** pour le checkpoint précédent. Le modèle historique de fraude atteint **10,62 % de précision**, **86,85 % de rappel** et **18,93 % de F1** sur 4 083 dossiers de 1996. [Protocole, latences et limites](training/README.md#final-evaluation)
 
 ## Tester les modèles de dommage et de fraude
 

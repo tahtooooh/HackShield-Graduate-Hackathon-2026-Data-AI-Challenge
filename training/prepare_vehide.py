@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from hashlib import file_digest
 import json
+import math
 from pathlib import Path
 import random
 import shutil
@@ -21,19 +22,31 @@ CLASS_IDS = {name: index for index, name in enumerate(CLASSES)}
 def _read_split(root: Path, split: str) -> list[tuple[Path, list]]:
     annotation_name, image_folder = SPLITS[split]
     annotations = json.loads((root / annotation_name).read_text(encoding="utf-8-sig"))
+    if not isinstance(annotations, dict):
+        raise ValueError(f"Expected a VIA image mapping for {split}.")
+    annotations = annotations.get("_via_img_metadata", annotations)
+    if not isinstance(annotations, dict):
+        raise ValueError(f"Expected a VIA image mapping for {split}.")
     by_name = {}
     for path in (root / image_folder).rglob("*"):
         if path.is_file() and path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
             if path.name in by_name:
                 raise ValueError(f"Duplicate image filename in {split}: {path.name}")
             by_name[path.name] = path
-    missing = [name for name in annotations if name not in by_name]
+    records = {}
+    for key, annotation in annotations.items():
+        name = annotation.get("filename", key)
+        if name in records:
+            raise ValueError(f"Multiple annotation entries for {name}.")
+        regions = annotation["regions"]
+        records[name] = list(regions.values()) if isinstance(regions, dict) else regions
+    missing = [name for name in records if name not in by_name]
     if missing:
         raise ValueError(
             f"{split} has {len(missing)} missing images; first: {missing[0]}"
         )
     return [
-        (by_name[name], annotations[name]["regions"]) for name in sorted(annotations)
+        (by_name[name], records[name]) for name in sorted(records)
     ]
 
 
@@ -43,8 +56,14 @@ def _hash_image(path: Path) -> bytes:
 
 
 def _polygon_label(region: dict, width: int, height: int) -> tuple[str | None, bool]:
-    class_id = CLASS_IDS[region["class"]]
-    points = list(zip(region["all_x"], region["all_y"], strict=True))
+    shape = region.get("shape_attributes", region)
+    classes = region.get("region_attributes", region)
+    class_id = CLASS_IDS[classes["class"]]
+    x = shape["all_points_x"] if "all_points_x" in shape else shape["all_x"]
+    y = shape["all_points_y"] if "all_points_y" in shape else shape["all_y"]
+    points = list(zip(x, y, strict=True))
+    if any(not math.isfinite(px) or not math.isfinite(py) for px, py in points):
+        raise ValueError("VIA polygon contains non-finite coordinates.")
     clipped = [(min(max(x, 0), width), min(max(y, 0), height)) for x, y in points]
     if len(set(clipped)) < 3:
         return None, clipped != points
@@ -56,7 +75,7 @@ def _polygon_label(region: dict, width: int, height: int) -> tuple[str | None, b
     return f"{class_id} {coordinates}", clipped != points
 
 
-def _write_split(output: Path, split: str, records: list[tuple[Path, list]]) -> dict:
+def _write_split(output: Path, split: str, records: list[tuple[Path, list]], *, skip_unreadable: bool = False) -> dict:
     image_dir = output / "images" / split
     label_dir = output / "labels" / split
     image_dir.mkdir(parents=True)
@@ -64,12 +83,19 @@ def _write_split(output: Path, split: str, records: list[tuple[Path, list]]) -> 
     counts = Counter()
     skipped = 0
     clipped = 0
+    unreadable = []
     for path, regions in records:
-        with Image.open(path) as image:
-            # Match the displayed image dimensions used by Ultralytics.
-            width, height = image.size
-            if image.format == "JPEG" and image.getexif().get(274) in {6, 8}:
-                width, height = height, width
+        try:
+            with Image.open(path) as image:
+                # Masks and the runtime use the displayed EXIF orientation.
+                width, height = image.size
+                if image.getexif().get(274) in {5, 6, 7, 8}:
+                    width, height = height, width
+        except OSError:
+            if not skip_unreadable:
+                raise
+            unreadable.append(path.name)
+            continue
         lines = []
         for region in regions:
             label, adjusted = _polygon_label(region, width, height)
@@ -86,7 +112,8 @@ def _write_split(output: Path, split: str, records: list[tuple[Path, list]]) -> 
             "\n".join(lines) + "\n", encoding="utf-8"
         )
     return {
-        "images": len(records),
+        "images": len(records) - len(unreadable),
+        "unreadable_images": unreadable,
         "instances_by_class": dict(sorted(counts.items())),
         "clipped_polygons": clipped,
         "skipped_degenerate_polygons": skipped,
@@ -95,7 +122,7 @@ def _write_split(output: Path, split: str, records: list[tuple[Path, list]]) -> 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=Path("kaggle data"))
+    parser.add_argument("--source", type=Path, default=Path("data/vehide"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--train-limit", type=int, default=0, help="0 uses all images")
     parser.add_argument("--val-limit", type=int, default=0, help="0 uses all images")

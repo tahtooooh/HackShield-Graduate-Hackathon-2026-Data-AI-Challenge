@@ -136,7 +136,7 @@
         <mxCell id="manual-title" value="Revue humaine" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;html=0;fontFamily=Helvetica;fontSize=19;fontColor=#875408;fontStyle=1;connectable=0;" vertex="1" parent="manual">
           <mxGeometry as="geometry" x="15" y="11" width="320" height="30" />
         </mxCell>
-        <mxCell id="manual-detail" value="Pièce manquante, ambiguïté&#10;ou signal photo et fraude." style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;html=0;fontFamily=Helvetica;fontSize=16;fontColor=#43536B;fontStyle=0;connectable=0;" vertex="1" parent="manual">
+        <mxCell id="manual-detail" value="Pièce manquante, ambiguïté&#10;ou photo à vérifier." style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;html=0;fontFamily=Helvetica;fontSize=16;fontColor=#43536B;fontStyle=0;connectable=0;" vertex="1" parent="manual">
           <mxGeometry as="geometry" x="15" y="44" width="320" height="51" />
         </mxCell>
         <mxCell id="fraud" value="" style="rounded=1;arcSize=8;strokeWidth=1.5;fillColor=#FFF6F5;strokeColor=#E8C1BF;" vertex="1" parent="1">

@@ -3,21 +3,25 @@
 from importlib.util import find_spec
 from io import BytesIO
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from vericlaim.cli import read_json
 from vericlaim.settings import DEFAULT_CLAIMS_PATH
+
+PNG_MASK = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY2kAAAAASUVORK5CYII="
 
 
 @unittest.skipUnless(
     find_spec("flask") and find_spec("sqlalchemy"), "Install requirements-web.txt for web tests"
 )
 class WebTests(unittest.TestCase):
-    def new_app(self, predictor=None, fraud_model=None):
+    def new_app(self, predictor=None, fraud_model=None, database_url="sqlite://"):
         from vericlaim.web import create_app
 
-        app = create_app(predictor, reviewer_key="unit-test-only", fraud_model=fraud_model)
+        app = create_app(predictor, reviewer_key="unit-test-only", fraud_model=fraud_model, database_url=database_url)
         self.addCleanup(app.extensions["claim_store"].engine.dispose)
         return app
 
@@ -95,19 +99,108 @@ class WebTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("PDF or TXT", response.get_json()["message"])
 
-    def test_photo_without_a_configured_model_returns_a_visible_error(self):
+    def test_photo_without_a_configured_model_is_referred(self):
         photo = (BytesIO(b"photo"), "damage.jpg")
         response = self.evaluate(self.claims[0], "sample", {"photo": photo})
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("VehiDE checkpoint", response.get_json()["message"])
+        assessment = self.assessment(response)
+        self.assertEqual(assessment["decision"]["route"], "human_review")
+        self.assertEqual(assessment["evidence_store"]["processing_errors"][0]["state"], "model_unavailable")
+        self.assertFalse(self.client.get("/api/workspace").get_json()["photo_enabled"])
+
+    @unittest.skipUnless(find_spec("torch"), "Install torch for checkpoint loading tests")
+    def test_missing_and_invalid_checkpoints_disable_photo_inference(self):
+        from vericlaim.web import _load_damage_predictor
+
+        with TemporaryDirectory() as location:
+            checkpoint = Path(location) / "bad.pt"
+            with self.assertLogs("vericlaim.web", level="WARNING"):
+                self.assertIsNone(_load_damage_predictor(checkpoint))
+                checkpoint.write_bytes(b"Not a PyTorch archive.")
+                self.assertIsNone(_load_damage_predictor(checkpoint))
+
+    def test_corrupt_or_invalid_photo_analysis_is_referred(self):
+        for prediction in (ValueError("Unreadable JPEG"), {"findings": []}):
+            with self.subTest(prediction=prediction):
+                predictor = Mock(side_effect=prediction) if isinstance(prediction, Exception) else Mock(return_value=prediction)
+                self.app = self.new_app(predictor)
+                self.client = self.app.test_client()
+                response = self.evaluate(self.claims[0], "sample", {"photo": (BytesIO(b"broken"), "damage.jpg")})
+                result = self.assessment(response)
+                self.assertEqual(result["decision"]["route"], "human_review")
+                errors = result["evidence_store"]["processing_errors"]
+                self.assertEqual(errors[0]["state"], "extraction_failed")
+                self.assertTrue(set(errors[0]["evidence_ids"]) <= set(result["decision"]["citations"]))
+
+    def test_invalid_json_and_database_failure_do_not_create_a_receipt(self):
+        from sqlalchemy.exc import SQLAlchemyError
+
+        invalid = self.client.post("/api/claims", data={"claim": "{"})
+        self.assertEqual(invalid.status_code, 400)
+        with patch.object(self.app.extensions["claim_store"], "submit", side_effect=SQLAlchemyError):
+            failed = self.evaluate(self.claims[0], "sample")
+        self.assertEqual(failed.status_code, 503)
+        self.assertNotIn("receipt", failed.get_json())
+
+    def test_invalid_assessment_and_processing_failure_do_not_create_a_receipt(self):
+        from vericlaim.validation import InvalidOutput
+
+        for error, status in ((InvalidOutput("Invalid EvidenceStore"), 422), (RuntimeError("Processing stopped"), 500)):
+            with self.subTest(status=status), self.assertLogs(self.app.logger, level="WARNING"):
+                with patch("vericlaim.web._evaluate_form", side_effect=error):
+                    result = self.evaluate(self.claims[0], "sample")
+                self.assertEqual(result.status_code, status)
+                self.assertNotIn("receipt", result.get_json())
+
+    @unittest.skipUnless(find_spec("torch") and find_spec("PIL"), "Install photo inference dependencies")
+    def test_photo_decoder_rejects_corrupt_and_tiny_images(self):
+        from PIL import Image
+
+        from vericlaim.vision import DamagePredictor
+
+        # The input gate runs before inference, so the decoder needs no checkpoint here.
+        predictor = DamagePredictor.__new__(DamagePredictor)
+        predictor.size = 160
+        self.app = self.new_app(predictor)
+        self.client = self.app.test_client()
+        tiny = BytesIO()
+        Image.new("RGB", (16, 16)).save(tiny, format="PNG")
+        for content, name, expected in ((b"broken", "broken.jpg", "readable JPEG or PNG"),
+                                        (tiny.getvalue(), "tiny.png", "too small")):
+            with self.subTest(name=name):
+                response = self.evaluate(self.claims[0], "sample", {"photo": (BytesIO(content), name)})
+                result = self.assessment(response)
+                self.assertEqual(result["decision"]["route"], "human_review")
+                self.assertIn(expected, result["evidence_store"]["processing_errors"][0]["message"])
+
+    def test_review_persists_after_reopening_the_database(self):
+        with TemporaryDirectory() as location:
+            database_url = f"sqlite:///{(Path(location) / 'claims.db').as_posix()}"
+            self.app = self.new_app(database_url=database_url)
+            self.client = self.app.test_client()
+            response = self.evaluate(self.claims[2], "sample")
+            receipt = response.get_json()["receipt"]
+            original = self.assessment(response)
+            review = {"reviewer": "AP", "reason": "Estimate checked by reviewer.",
+                      "outcome": "covered", "citations": original["decision"]["citations"][:1]}
+            url = f"/api/reviewer/claims/{receipt}"
+            self.assertEqual(self.reviewer().post(url + "/decision", json=review).status_code, 200)
+            self.app.extensions["claim_store"].engine.dispose()
+            self.app = self.new_app(database_url=database_url)
+            self.client = self.app.test_client()
+            reopened = self.reviewer().get(url).get_json()
+            self.assertEqual(reopened["assessment"], original)
+            self.assertEqual(reopened["review"]["reviewer"], "AP")
+            self.assertTrue(reopened["review"]["decided_at"])
+            self.assertEqual(self.client.get(f"/api/claims/{receipt}").get_json()["outcome"], "covered")
+            self.app.extensions["claim_store"].engine.dispose()
 
     def test_photo_prediction_is_recorded_as_image_evidence(self):
         def predict(path):
             self.assertEqual(path.read_bytes(), b"demo photo bytes")
             return {
                 "model": "Test checkpoint",
-                "findings": [{"label": "Dent", "pixel_fraction": 0.12}],
-                "mask_png": "test-mask",
+                "findings": [{"class_id": "mop_lom", "pixel_fraction": 0.12, "mean_pixel_score": 0.75}],
+                "mask_png": PNG_MASK,
                 "mean_pixel_score": 0.56,
             }
 
@@ -213,7 +306,7 @@ class WebTests(unittest.TestCase):
         self.assertIn("complete benchmark profile", response.get_json()["message"])
         model.score.assert_not_called()
 
-    def test_photo_cross_check_requires_both_model_signals(self):
+    def test_photo_discrepancy_requests_review_and_keeps_historical_score_advisory(self):
         profile = {"Fault": "Policy Holder"}
         model = Mock()
         model.validate.return_value = profile
@@ -222,15 +315,15 @@ class WebTests(unittest.TestCase):
         ]
 
         def predict(_path):
-            return {"model": "Test vision", "findings": findings, "mask_png": "test-mask", "mean_pixel_score": 0.56}
+            return {"model": "Test vision", "findings": findings, "mask_png": PNG_MASK, "mean_pixel_score": 0.56}
 
         self.app = self.new_app(predict, fraud_model=model)
         self.client = self.app.test_client()
         claim = self.claims[0]
         for reported, flagged, use_benchmark, expected_route, expected_status in (
             ("mop_lom", True, True, "human_review", "possible_mismatch"),
-            ("mop_lom", False, True, "automatic", "possible_mismatch"),
-            ("mop_lom", False, False, "automatic", "possible_mismatch"),
+            ("mop_lom", False, True, "human_review", "possible_mismatch"),
+            ("mop_lom", False, False, "human_review", "possible_mismatch"),
             ("vo_kinh", True, True, "automatic", "supports_report"),
             (None, True, True, "automatic", "unavailable"),
         ):
@@ -257,7 +350,7 @@ class WebTests(unittest.TestCase):
 
     def test_an_inconclusive_photo_leaves_document_fraud_review_intact(self):
         def predict(_path):
-            return {"model": "Test vision", "findings": [], "mask_png": "test-mask", "mean_pixel_score": 0.56}
+            return {"model": "Test vision", "findings": [], "mask_png": PNG_MASK, "mean_pixel_score": 0.56}
 
         self.app = self.new_app(predict)
         self.client = self.app.test_client()
@@ -268,3 +361,5 @@ class WebTests(unittest.TestCase):
         evidence = next(item for item in result["evidence_store"]["evidences"]
                         if item["attributes"]["kind"] == "photo_fraud_check")
         self.assertEqual(evidence["attributes"]["status"], "inconclusive")
+        ordinary = self.evaluate(self.claims[0], "sample", {"photo": (BytesIO(b"photo"), "damage.jpg")})
+        self.assertEqual(self.assessment(ordinary)["decision"]["route"], "human_review")

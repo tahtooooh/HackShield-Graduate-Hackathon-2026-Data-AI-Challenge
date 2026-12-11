@@ -4,9 +4,11 @@ Only this part of the pipeline reads the raw claim files. SVG descriptions are
 fixture metadata; they are not the output of a damage-detection model.
 """
 
+from base64 import b64decode
 from collections.abc import Callable
 from datetime import date
 from decimal import InvalidOperation
+import math
 from pathlib import Path
 import re
 from typing import Any
@@ -315,7 +317,28 @@ def _extract_damage_photo(
     store: dict, path: Path, index: int, reference: str, predictor: Callable[[Path], dict]
 ) -> None:
     prediction = predictor(path)
-    labels = ", ".join(item["label"] for item in prediction["findings"])
+    items = prediction["findings"]
+    mask = prediction["mask_png"]
+    model = prediction["model"]
+    confidence = prediction["mean_pixel_score"]
+    if not isinstance(model, str) or not model.strip() or not isinstance(items, list):
+        raise ValueError("Invalid damage model output.")
+    if not isinstance(mask, str) or len(mask) > 2_000_000 or not b64decode(mask, validate=True).startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("The damage model did not return a valid PNG mask.")
+    if not math.isfinite(confidence) or not 0 <= confidence <= 1:
+        raise ValueError("The damage model returned an invalid confidence score.")
+    findings = []
+    seen = set()
+    for item in items:
+        kind = item["class_id"]
+        fraction = item["pixel_fraction"]
+        score = item["mean_pixel_score"]
+        if kind not in DAMAGE_LABELS or kind in seen or not (0 < fraction <= 1 and 0 <= score <= 1):
+            raise ValueError("The damage model returned an invalid finding.")
+        seen.add(kind)
+        label, color = DAMAGE_LABELS[kind]
+        findings.append({"class_id": kind, "label": label, "color": color, "pixel_fraction": fraction, "mean_pixel_score": score})
+    labels = ", ".join(item["label"] for item in findings)
     evidence_id = f"ev-image-{index}-damage-prediction"
     add_evidence(
         store,
@@ -323,12 +346,12 @@ def _extract_damage_photo(
         "image",
         reference,
         f"Model-predicted photo labels: {labels or 'no damage pixels flagged'}.",
-        confidence=prediction["mean_pixel_score"],
+        confidence=confidence,
         kind="damage_prediction",
-        model=prediction["model"],
+        model=model,
         image_size=prediction.get("image_size"),
-        findings=prediction["findings"],
-        mask_png=prediction["mask_png"],
+        findings=findings,
+        mask_png=mask,
         foreground_threshold=prediction.get("foreground_threshold", 0.0),
         horizontal_flip_tta=prediction.get("horizontal_flip_tta", False),
         class_score_cutoffs=prediction.get("class_score_cutoffs"),
@@ -377,8 +400,11 @@ def extract_attachments(
                 _extract_repair_document(store, path, index, reference)
             elif path.suffix.lower() == ".svg":
                 _extract_svg_metadata(store, path, index, reference)
-            elif path.suffix.lower() in PHOTO_SUFFIXES and damage_predictor is not None:
-                _extract_damage_photo(store, path, index, reference, damage_predictor)
+            elif path.suffix.lower() in PHOTO_SUFFIXES:
+                if damage_predictor is None:
+                    record_error(store, "model_unavailable", "Damage photo analysis is unavailable. The photo requires manual verification.", reference)
+                else:
+                    _extract_damage_photo(store, path, index, reference, damage_predictor)
             else:
                 record_error(
                     store,

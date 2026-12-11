@@ -5,8 +5,6 @@
 !requirements-web-fraud.txt
 !vericlaim/
 !vericlaim/*.py
-!training/
-!training/*.py
 !playgrounds/
 !playgrounds/*.py
 !tests/

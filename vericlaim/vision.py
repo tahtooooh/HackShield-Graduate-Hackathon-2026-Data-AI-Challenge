@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageOps
 import torch
 
-from training.train_damage_unet import DamageUNet, TransferDamageUNet, frozen_encoder_prefixes
+from vericlaim.damage_network import DamageUNet, TransferDamageUNet, frozen_encoder_prefixes
 from vericlaim.settings import DAMAGE_LABELS
 
 
@@ -90,8 +90,12 @@ class DamagePredictor:
             with Image.open(path, formats=("JPEG", "PNG")) as original:
                 if original.width * original.height > 30_000_000:
                     raise ValueError("The damage photo must be at most 30 megapixels.")
+                if min(original.size) < 64:
+                    raise ValueError("The damage photo is too small. Use at least 64 pixels on each side.")
                 photo = ImageOps.exif_transpose(original).convert("RGB")
                 photo = photo.resize((self.size, self.size))
+                if all(low == high for low, high in photo.getextrema()):
+                    raise ValueError("The damage photo is a uniform color and cannot be assessed.")
         except (OSError, Image.DecompressionBombError) as error:
             raise ValueError("The damage photo must be a readable JPEG or PNG.") from error
 

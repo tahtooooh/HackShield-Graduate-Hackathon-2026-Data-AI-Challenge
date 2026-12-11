@@ -37,6 +37,7 @@ function PhotoAnalysis({ photoSrc, evidence }) {
     <section className="photo-analysis" aria-labelledby="photo-analysis-heading">
       <h3 id="photo-analysis-heading">Photo analysis</h3>
       <p className="photo-model">{model} · Pilot model</p>
+      <p className="field-help">Review these predictions against the photo. Small or overlapping damage can be missed.</p>
       {photoSrc && (
         <div className="photo-preview">
           <img className="claim-photo" src={photoSrc} alt="Uploaded vehicle" />
@@ -76,7 +77,7 @@ const photoCheckStatuses = {
 function PhotoFraudCheck({ evidence, route }) {
   const { status, reported_label: reported, historical_flag: flagged, requires_review: needsReview } = evidence.attributes;
   const combinedResult = needsReview
-    ? (route === 'human_review' ? 'Human verification requested' : 'Both signals present')
+    ? (route === 'human_review' ? 'Human verification requested' : 'Photo needs verification')
     : 'No additional referral';
   return (
     <section className="photo-analysis" aria-labelledby="photo-fraud-heading">
@@ -131,7 +132,7 @@ export function Assessment({ result, photoSrc, review }) {
             {decision.eligible_amount_eur != null &&
               <div><dt>Eligible payment</dt><dd>{money.format(decision.eligible_amount_eur)}</dd></div>}
             <div><dt>Policy clauses</dt><dd>{decision.clause_citations.join(', ') || 'None'}</dd></div>
-            <div><dt>Evidence confidence</dt><dd>{decision.confidence.toFixed(2)} / 1.00</dd></div>
+            <div><dt>Evidence confidence</dt><dd>{decision.needs_human_review ? 'Awaiting review' : `${decision.confidence.toFixed(2)} / 1.00`}</dd></div>
             <div><dt>Pipeline time</dt><dd>{result.processing_time_ms.toFixed(1)} ms</dd></div>
           </dl>
           {photoFraudEvidence && <PhotoFraudCheck evidence={photoFraudEvidence} route={decision.route} />}
@@ -149,7 +150,7 @@ export function Assessment({ result, photoSrc, review }) {
           )}
           {errors?.length > 0 && (
             <div className="findings">
-              <h3>Attachment issues</h3>
+              <h3>Processing issues</h3>
               <ul>{errors.map((error) => <li key={error.evidence_ids[0]}>{error.message}</li>)}</ul>
             </div>
           )}
@@ -160,6 +161,14 @@ export function Assessment({ result, photoSrc, review }) {
                 <strong>{entry.attributes.clause_id || entry.evidence_id}</strong>
                 <span>{entry.claim}</span>
                 <small>{entry.source_ref}</small>
+              </li>
+            ))}</ul>
+          </details>
+          <details className="evidence">
+            <summary>Processing trace <ChevronDown size={16} aria-hidden="true" /></summary>
+            <ul>{result.trace.map((item) => (
+              <li key={item.stage}><strong>{item.stage.replaceAll('_', ' ')}</strong>
+                <span>{item.status}{item.elapsed_ms != null ? ` · ${item.elapsed_ms.toFixed(1)} ms` : ''}</span>
               </li>
             ))}</ul>
           </details>

@@ -101,6 +101,8 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--epochs", type=int, default=5)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--patience", type=int, default=0, help="Stop after this many validation epochs without improvement. Zero disables it.")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--accumulate", type=int, default=2)
     parser.add_argument("--learning-rate", type=float, default=0.00045)
@@ -119,6 +121,8 @@ def main() -> None:
         parser.error("The smoke-test batch count must be positive.")
     if args.max_train_photos is not None and args.max_train_photos < 1:
         parser.error("The warm-up photo count must be positive.")
+    if args.patience < 0:
+        parser.error("Patience cannot be negative.")
     using_cuda = args.device == "cuda"
     mixed_precision = args.precision == "fp16"
     if using_cuda and not torch.cuda.is_available():
@@ -129,7 +133,7 @@ def main() -> None:
     manifest = json.loads((args.cache / "manifest.json").read_text(encoding="utf-8"))
     classes, size = manifest["classes"], manifest["size"]
     torch.set_num_threads(args.threads)
-    torch.manual_seed(42)
+    torch.manual_seed(args.seed)
     torch.backends.cudnn.benchmark = False
     initial = torch.load(args.init_checkpoint, map_location="cpu", weights_only=True)
     if initial.get("encoder") != "resnet18" or initial["classes"] != classes:
@@ -158,7 +162,7 @@ def main() -> None:
 
     train = CachedPhotos(args.cache, "train", manifest["train"]["images"])
     if args.max_train_photos is not None and args.max_train_photos < len(train):
-        indices = torch.randperm(len(train), generator=torch.Generator().manual_seed(42))[:args.max_train_photos]
+        indices = torch.randperm(len(train), generator=torch.Generator().manual_seed(args.seed))[:args.max_train_photos]
         train = Subset(train, indices.tolist())
     validation = CachedPhotos(args.cache, "val", manifest["val"]["images"])
     train_loader = DataLoader(train, batch_size=args.batch_size, shuffle=True, pin_memory=using_cuda)
@@ -167,6 +171,8 @@ def main() -> None:
     start_epoch, best, history = 1, None, []
     if args.resume:
         checkpoint = torch.load(args.output / "last.pt", map_location="cpu", weights_only=True)
+        if checkpoint.get("seed", 42) != args.seed:
+            parser.error("Resume with the seed used for the original training run.")
         model.load_state_dict(checkpoint["state_dict"])
         optimizer.load_state_dict(checkpoint["optimizer"])
         scheduler.load_state_dict(checkpoint["scheduler"])
@@ -226,6 +232,7 @@ def main() -> None:
             "state_dict": {name: tensor.cpu() for name, tensor in model.state_dict().items()},
             "classes": classes, "image_size": size, "encoder": "resnet18", "fine_tuned_encoder": True,
             "fine_tuned_encoder_stages": sorted(tuned_stages),
+            "seed": args.seed,
         }
         current = metrics["damage_macro_iou"]
         if best is None or current > best["damage_macro_iou"]:
@@ -242,13 +249,20 @@ def main() -> None:
         report = {
             "model": f"ResNet-18 U-Net, decoder and last {args.encoder_stages} encoder stages fine-tuned",
             "device": compute, "precision": precision, "size": size, "training_images": len(train),
+            "seed": args.seed, "patience": args.patience,
             "validation_images": len(validation), "batches_per_epoch": batches,
             "peak_allocated_gpu_mib": round(torch.cuda.max_memory_allocated() / 2**20) if using_cuda else None,
             "validation_best": best, "epochs": history,
         }
         (args.output / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        curve = ["epoch,training_loss,calibration_damage_macro_iou"]
+        curve.extend(f"{item['epoch']},{item['mean_loss']},{item['damage_macro_iou']}" for item in history)
+        (args.output / "curve.csv").write_text("\n".join(curve) + "\n", encoding="utf-8")
         print(f"Epoch {epoch}/{args.epochs}: validation damage macro IoU {current:.2%}, "
               f"epoch time {perf_counter() - started:.0f}s.", flush=True)
+        if args.patience and epoch - best["epoch"] >= args.patience:
+            print(f"Early stop after {args.patience} epochs without improvement.", flush=True)
+            break
 
 
 if __name__ == "__main__":

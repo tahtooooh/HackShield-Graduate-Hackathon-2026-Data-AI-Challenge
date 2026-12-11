@@ -50,7 +50,7 @@ export function FraudModelResult({ evidence }) {
             <div><dt>Historical threshold</dt><dd>{threshold.toFixed(4)}</dd></div>
             <div><dt>Benchmark result</dt><dd>{flagged ? 'At or above threshold' : 'Below threshold'}</dd></div>
           </dl>
-          <p className="field-help">This score can support a human review when the photo check also finds a discrepancy.</p>
+          <p className="field-help">Historical risk indicator. Review the claim evidence before drawing a conclusion.</p>
           <details className="evidence">
             <summary>View model inputs</summary>
             <dl className="summary">

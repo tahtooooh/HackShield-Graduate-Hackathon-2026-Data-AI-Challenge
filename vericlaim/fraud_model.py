@@ -4,7 +4,7 @@ import json
 import math
 from pathlib import Path
 
-from training.train_fraud import FEATURES, NUMERIC
+from vericlaim.fraud_features import FEATURES, NUMERIC
 
 
 PROFILE_FIELDS = {

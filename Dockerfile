@@ -36,7 +36,6 @@ RUN --mount=type=bind,from=wheelhouse,target=/wheelhouse \
     && chown 10001:10001 /app/runs
 
 COPY vericlaim/ ./vericlaim/
-COPY training/ ./training/
 COPY playgrounds/ ./playgrounds/
 COPY tests/ ./tests/
 COPY contracts/ ./contracts/

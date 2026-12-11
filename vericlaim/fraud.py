@@ -142,7 +142,7 @@ def assess_fraud_and_consistency(store: dict) -> None:
 
 
 def assess_photo_fraud_check(store: dict) -> None:
-    """Request verification when both model signals support a photo discrepancy."""
+    """Record photo uncertainty separately from the advisory historical score."""
     events = find_evidence(store, "incident_type")
     if not events or events[0]["attributes"]["value"] != "collision":
         return
@@ -159,7 +159,7 @@ def assess_photo_fraud_check(store: dict) -> None:
     status = "unavailable"
     explanation = "The comparison needs one declared damage type and one analyzed photo."
     leading = None
-    if declared and len(photos) == 1:
+    if len(photos) == 1:
         findings = photos[0]["attributes"]["findings"]
         credible = sorted(
             (item for item in findings
@@ -167,7 +167,12 @@ def assess_photo_fraud_check(store: dict) -> None:
              and item.get("mean_pixel_score", 0) >= MINIMUM_PHOTO_PIXEL_SCORE),
             key=lambda item: item["pixel_fraction"], reverse=True,
         )
-        if any(item["class_id"] == declared["value"] for item in credible):
+        if not credible:
+            status = "inconclusive"
+            explanation = "The photo model found no sufficiently supported damage region."
+        elif not declared:
+            explanation = "The damage was analyzed, but no declared damage type was supplied for comparison."
+        elif any(item["class_id"] == declared["value"] for item in credible):
             status = "supports_report"
             explanation = "The reported damage type appears among the photo model's stronger predictions."
         elif credible and (
@@ -184,7 +189,7 @@ def assess_photo_fraud_check(store: dict) -> None:
             status = "inconclusive"
             explanation = "The photo model found no clear alternative to the reported damage type."
 
-    requires_review = status == "possible_mismatch" and historical_flag is True
+    requires_review = status in {"possible_mismatch", "inconclusive"} or bool(declared and not photos)
     add_evidence(
         store,
         "ev-form-photo-fraud-check",

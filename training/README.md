@@ -5,8 +5,9 @@ model training so the claims demo can keep its small dependency set.
 
 ## Vehicle damage
 
-Install Pillow and NumPy for dataset preparation. The local archive extracted to
-`kaggle data/`. Use `--source data/vehide` if you extracted it there.
+Install Pillow and NumPy for dataset preparation. The default source is
+`data/vehide`, with the original `image/`, `validation/` and two VIA JSON files.
+Use `--source "kaggle data"` for this workstation's existing extraction.
 
 ```powershell
 python -m pip install pillow numpy
@@ -62,9 +63,17 @@ and applies the same rotation and flip to each photo and mask. The GPU pass
 updates the last two encoder stages. Gradient accumulation keeps batches
 small enough for a laptop GPU. Use a CUDA build of PyTorch and TorchVision.
 FP32 is the default. The FP16 trial on the MX450 produced non-finite loss.
+The MX450 run used the CUDA 13.2 wheels in a separate training environment:
+`python -m pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu132`.
+Use `--seed 42 --patience 3` for a seeded run with validation-based early stopping.
+The run saves `best.pt`, a resumable `last.pt`, and a per-epoch `curve.csv`.
+The loss combines class-weighted cross-entropy with Dice for the foreground
+classes. Training applies identical spatial transforms to the image and mask,
+with nearest-neighbor sampling for class labels. Color jitter affects the image.
 
 ```powershell
 python -m training.prepare_vehide --source "kaggle data" --output data/raw/vehide-gpu --val-limit 704
+python -m training.prepare_vehide --source "kaggle data" --output data/raw/vehide-fusion-check --train-limit 1 --val-limit 256
 python -m training.cache_damage --train-data data/raw/vehide-gpu --validation-data data/raw/vehide-fusion-check --output runs/damage-gpu-cache-160 --size 160
 python -m training.finetune_damage_gpu --device cpu --cache runs/damage-gpu-cache-160 --init-checkpoint runs/damage-resnet18-finetuned/calibrated.pt --output runs/damage-scale-warmup --epochs 2 --max-train-photos 4096 --encoder-stages 1 --batch-size 8 --accumulate 2 --threads 6 --learning-rate 0.00036
 python -m training.finetune_damage_gpu --device cuda --precision fp32 --cache runs/damage-gpu-cache-160 --init-checkpoint runs/damage-scale-warmup/best.pt --output runs/damage-mx450-fp32 --epochs 1 --encoder-stages 2 --batch-size 12 --accumulate 2 --threads 3 --learning-rate 0.00027
@@ -143,3 +152,37 @@ python -m training.export_demo_models --damage runs/damage-mx450-fp32/calibrated
 ```
 
 The checked-in [models/](../models/) directory contains the selected export.
+
+## Final evaluation
+
+Freeze the checkpoints before evaluation. The split command checks all 11,621 labelled training photographs against the supplied validation pool by name and SHA-256, replays seed 42, and reserves the first 704 distinct-from-training validation photographs used by earlier runs. The first 256 in that reserved window are the calibration set used for the shipped checkpoint. The final 256 come from the remainder, after duplicate and prior-use checks. The protocol checks exact files. VehiDE has limited incident-level grouping information, so visually similar photographs can still occur across splits.
+
+```powershell
+python -m training.create_damage_holdout --source "kaggle data" --output runs/final-audit/vehide-final
+python -m training.score_damage_holdout --split runs/final-audit/vehide-final --output runs/final-audit/damage runs/damage-resnet18-finetuned/calibrated.pt models/damage.pt
+python -m training.score_fraud_holdout --output runs/final-audit/fraud.json
+```
+
+The earlier damage checkpoint is reproduced by the second training pass above. A fresh run of the final-test commands requires new output directories. The final-test metrics are separate from earlier checkpoint selection and release checks.
+To evaluate only the shipped checkpoint on a fresh checkout, omit the earlier checkpoint argument.
+
+| Damage checkpoint | Mean IoU | Mean Dice/F1 | Pixel accuracy | CPU mean / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier fine-tuned model | 24.21% | 37.58% | 79.05% | 28.21 / 49.10 ms |
+| Shipped model | 32.21% | 47.52% | 82.64% | 67.63 / 124.70 ms |
+
+256 images evaluated, 0 skipped. IoU and Dice average the seven damage classes. Pixel accuracy includes background. Both predictions were compared to 160 px ground-truth masks. The CPU timings include the forward pass, flip averaging where enabled and cutoffs. The report includes per-class precision, recall, Dice and IoU, the checkpoint hashes, and local PNG overlays for high-error false-positive and false-negative examples. For the shipped model, tears remain the weakest class at 12.76% IoU.
+
+| Damage class | Precision | Recall | IoU |
+| --- | ---: | ---: | ---: |
+| Broken light | 44.91% | 48.79% | 30.52% |
+| Missing part | 55.50% | 60.47% | 40.72% |
+| Dent | 42.74% | 32.70% | 22.74% |
+| Tear | 26.42% | 19.79% | 12.76% |
+| Puncture | 63.16% | 42.62% | 34.13% |
+| Paint scratch | 45.45% | 51.94% | 31.99% |
+| Broken glass | 59.09% | 82.73% | 52.60% |
+
+The shipped historical-fraud checkpoint used 8,762 training rows and 2,575 late-1995 calibration rows. Its unchanged threshold of **0.01421** was tested on **4,083** labelled 1996 rows. Precision was **10.62%**, recall **86.85%**, and F1 **18.93%**. The confusion matrix was 2,313 true negatives, 1,557 false positives, 28 false negatives and 185 true positives. Single-profile CPU processing averaged 16.04 ms with a p95 of 29.78 ms. The local JSON includes the score bins and anonymized error examples. This high false-positive rate makes the output suitable only as an advisory risk indicator for this benchmark.
+
+Image overlays, split manifests, reports and raw data are stored locally under ignored paths. The checked-in model files are inference artifacts. Use only trusted local checkpoint sources because the historical scikit-learn pipeline uses joblib serialization.

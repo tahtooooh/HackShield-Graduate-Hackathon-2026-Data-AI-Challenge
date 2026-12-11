@@ -92,7 +92,7 @@
         <mxCell id="artifacts-title" value="Artefacts dans l’image" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;html=0;fontFamily=Helvetica;fontSize=19;fontColor=#14213D;fontStyle=1;connectable=0;" vertex="1" parent="artifacts">
           <mxGeometry as="geometry" x="15" y="11" width="290" height="30" />
         </mxCell>
-        <mxCell id="artifacts-detail" value="Poids, contrat et cas de démo" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;html=0;fontFamily=Helvetica;fontSize=16;fontColor=#43536B;fontStyle=0;connectable=0;" vertex="1" parent="artifacts">
+        <mxCell id="artifacts-detail" value="Poids montés, contrat et cas de démo" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;html=0;fontFamily=Helvetica;fontSize=16;fontColor=#43536B;fontStyle=0;connectable=0;" vertex="1" parent="artifacts">
           <mxGeometry as="geometry" x="15" y="44" width="290" height="21" />
         </mxCell>
         <mxCell id="web-volume" value="" style="rounded=1;arcSize=8;strokeWidth=1.5;fillColor=#F6F8FC;strokeColor=#C8D5E8;" vertex="1" parent="web">

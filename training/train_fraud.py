@@ -6,30 +6,7 @@ import json
 from pathlib import Path
 from time import perf_counter
 
-TARGET = "FraudFound_P"
-# Use claim and policy fields available near intake. Omit IDs, demographics
-# and handling fields whose availability at intake is uncertain.
-FEATURES = [
-    "Month",
-    "WeekOfMonth",
-    "DayOfWeek",
-    "Make",
-    "AccidentArea",
-    "DayOfWeekClaimed",
-    "MonthClaimed",
-    "WeekOfMonthClaimed",
-    "Fault",
-    "PolicyType",
-    "VehicleCategory",
-    "VehiclePrice",
-    "Deductible",
-    "Days_Policy_Accident",
-    "Days_Policy_Claim",
-    "PastNumberOfClaims",
-    "AgeOfVehicle",
-    "BasePolicy",
-]
-NUMERIC = {"WeekOfMonth", "WeekOfMonthClaimed", "Deductible"}
+from vericlaim.fraud_features import FEATURES, NUMERIC, TARGET
 
 
 def main() -> None:

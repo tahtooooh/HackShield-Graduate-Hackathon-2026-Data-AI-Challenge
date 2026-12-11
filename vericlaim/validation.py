@@ -1,12 +1,14 @@
 """Schema checks and cross-reference checks for evidence and decisions."""
 
+from datetime import date
+from decimal import InvalidOperation
 import json
 import math
 
 from jsonschema import Draft202012Validator
 
 from vericlaim.evidence import find_evidence
-from vericlaim.money import calculate_payment
+from vericlaim.money import calculate_payment, parse_amount
 from vericlaim.settings import PROJECT_ROOT
 
 
@@ -18,10 +20,32 @@ class InvalidCitation(InvalidOutput):
     """Raised when a citation cannot be resolved to the evidence supporting it."""
 
 
+def _check_references(references: object, known_ids: set[str], context: str) -> None:
+    if not isinstance(references, list) or not references or any(
+        not isinstance(reference, str) or reference not in known_ids for reference in references
+    ):
+        raise InvalidCitation(f"{context} has missing or invalid evidence citations.")
+
+
 def _load_validator(filename: str) -> Draft202012Validator:
     schema_path = PROJECT_ROOT / "contracts" / filename
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     return Draft202012Validator(schema)
+
+
+def _validate_policy_terms(attributes: dict) -> None:
+    """Check the policy fields the arbiter uses for dates, coverage and payment."""
+    try:
+        start = attributes["effective_from"]
+        end = attributes["effective_to"]
+        coverage = attributes["coverage"]
+        if date.fromisoformat(start).isoformat() != start or date.fromisoformat(end).isoformat() != end:
+            raise ValueError("Policy dates must be ISO calendar dates.")
+        if start > end or not isinstance(coverage, list) or any(not isinstance(item, str) for item in coverage):
+            raise ValueError("Invalid policy dates or coverage.")
+        parse_amount(attributes["deductible_eur"])
+    except (KeyError, TypeError, ValueError, InvalidOperation) as error:
+        raise InvalidOutput("Invalid policy terms in EvidenceStore.") from error
 
 
 # Load schemas once. Arbitration must not need file access while deciding a claim.
@@ -47,19 +71,20 @@ def validate_store(store: dict) -> None:
         raise InvalidOutput("Duplicate evidence_id in EvidenceStore.")
 
     for evidence in store["evidences"]:
-        references = evidence.get("attributes", {}).get("evidence_ids", [])
-        for reference in references:
-            if reference not in known_ids:
-                raise InvalidCitation(
-                    f"Derived evidence cites missing evidence: {reference}"
-                )
+        attributes = evidence.get("attributes", {})
+        if attributes.get("kind") == "policy":
+            _validate_policy_terms(attributes)
+        if "evidence_ids" in attributes:
+            _check_references(attributes["evidence_ids"], known_ids, "Derived evidence")
 
-    for signal in store["fraud"].get("signal_details", []):
-        references = signal.get("evidence_ids", [])
-        if not references or not set(references) <= known_ids:
-            raise InvalidCitation(
-                "Fraud signal has missing or invalid evidence citations."
-            )
+    for context, entries in (
+        ("Fraud signal", store["fraud"].get("signal_details", [])),
+        ("Processing error", store.get("processing_errors", [])),
+    ):
+        if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+            raise InvalidOutput(f"Invalid {context.lower()} records in EvidenceStore.")
+        for entry in entries:
+            _check_references(entry.get("evidence_ids"), known_ids, context)
 
     conflict = store["consistency"].get("repair_area_conflict")
     if conflict is not None:
@@ -67,18 +92,7 @@ def validate_store(store: dict) -> None:
             conflict.get("explanation"), str
         ):
             raise InvalidOutput("Invalid repair-area conflict in EvidenceStore.")
-        references = conflict.get("evidence_ids")
-        if (
-            not isinstance(references, list)
-            or not references
-            or any(
-                not isinstance(reference, str) or reference not in known_ids
-                for reference in references
-            )
-        ):
-            raise InvalidCitation(
-                "Repair-area conflict has missing or invalid evidence citations."
-            )
+        _check_references(conflict.get("evidence_ids"), known_ids, "Repair-area conflict")
 
 
 def _validate_citations(decision: dict, store: dict) -> set[str]:
@@ -118,10 +132,13 @@ def _validate_payment(decision: dict, store: dict, cited_clauses: set[str]) -> N
 
     estimates = find_evidence(store, "repair_amount")
     policies = find_evidence(store, "policy")
-    if not estimates or not policies or not {"C-01", "C-05"} <= cited_clauses:
-        raise InvalidOutput(
-            "A covered claim requires repair, policy and coverage-clause evidence."
-        )
+    dates = find_evidence(store, "incident_date")
+    events = find_evidence(store, "incident_type")
+    required = (estimates, policies, dates, events)
+    if not all(required) or not {"C-01", "C-05"} <= cited_clauses or any(
+        group[0]["evidence_id"] not in decision["citations"] for group in required
+    ):
+        raise InvalidCitation("A covered claim must cite its repair, policy, incident and coverage evidence.")
 
     expected_payment = calculate_payment(
         estimates[0]["attributes"]["value"],
@@ -151,8 +168,8 @@ def validate_decision(decision: dict, store: dict) -> None:
     needs_review = decision["route"] != "automatic"
     if decision["needs_human_review"] != needs_review:
         raise InvalidOutput("Review flag contradicts decision routing.")
-    if decision["decision"] == "undetermined" and not needs_review:
-        raise InvalidOutput("An undetermined claim cannot be accepted automatically.")
+    if (decision["decision"] == "undetermined") != needs_review:
+        raise InvalidOutput("The coverage decision contradicts its review route.")
     if decision["fraud_score"] != store["fraud"]["score"]:
         raise InvalidOutput("Decision fraud score differs from the EvidenceStore.")
 

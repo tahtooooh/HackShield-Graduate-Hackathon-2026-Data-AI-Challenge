@@ -8,7 +8,7 @@ from time import perf_counter
 from typing import Any
 
 from vericlaim.arbitration import arbitrate
-from vericlaim.evidence import add_evidence, create_store
+from vericlaim.evidence import add_evidence, create_store, record_error
 from vericlaim.extraction import (
     extract_attachments,
     extract_contract_clauses,
@@ -52,6 +52,7 @@ def _record_fraud_benchmark(store: dict, predict: Callable[[], dict]) -> bool:
             store, "ev-form-fraud-benchmark", "form", "fraud-benchmark-profile",
             f"Historical fraud model failed: {error}", kind="fraud_benchmark_error",
         )
+        record_error(store, "extraction_failed", "The requested historical benchmark failed.", "fraud-benchmark-profile")
         return False
 
     # Preserve the original historical score for the photo cross-check and audit.

@@ -14,6 +14,12 @@ services:
       - "127.0.0.1:${VERICLAIM_PORT:-8765}:8765"
     volumes:
       - web-state:/app/runs
+      - type: bind
+        source: ${VERICLAIM_MODEL_DIR:-./models}
+        target: /app/models
+        read_only: true
+        bind:
+          create_host_path: false
     read_only: true
     tmpfs:
       - /tmp

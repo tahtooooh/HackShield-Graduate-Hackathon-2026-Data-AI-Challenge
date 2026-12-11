@@ -4,8 +4,10 @@ import argparse
 from collections.abc import Callable
 from functools import partial
 import json
+from logging import getLogger
 from os import environ
 from pathlib import Path
+from pickle import UnpicklingError
 from secrets import token_hex, token_urlsafe
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -122,8 +124,6 @@ def _evaluate_form(
         raise BadRequest("Choose a synthetic policy from the list.")
 
     photo = request.files.get("photo")
-    if photo is not None and damage_predictor is None:
-        raise BadRequest("Start VeriClaim with a VehiDE checkpoint to assess a damage photo.")
 
     # Only server-selected fixture paths or multipart uploads become attachments.
     with TemporaryDirectory(prefix="vericlaim-web-") as directory:
@@ -256,6 +256,10 @@ def create_app(
         app.logger.error("Claim database operation failed: %s", type(error).__name__)
         return jsonify(message="The claim database is unavailable. Try again shortly."), 503
 
+    @app.errorhandler(500)
+    def processing_failed(_error):
+        return jsonify(message="Claim processing failed. Please try again."), 500
+
     return app
 
 
@@ -286,6 +290,18 @@ def _database_url() -> str | URL:
     return f"sqlite:///{LOCAL_STATE / 'claims.db'}"
 
 
+def _load_damage_predictor(checkpoint: Path | None):
+    if checkpoint is None:
+        return None
+    try:
+        from vericlaim.vision import DamagePredictor
+
+        return DamagePredictor(checkpoint)
+    except (OSError, ImportError, ValueError, RuntimeError, KeyError, TypeError, EOFError, UnpicklingError) as error:
+        getLogger(__name__).warning("Damage checkpoint unavailable (%s). Photos will be referred for review.", type(error).__name__)
+        return None
+
+
 def main() -> None:
     """Run the local server and serve the built frontend when available."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -295,25 +311,15 @@ def main() -> None:
     parser.add_argument("--damage-model", type=Path, metavar="CHECKPOINT")
     parser.add_argument("--fraud-model", type=Path, metavar="CHECKPOINT")
     args = parser.parse_args()
-    damage_predictor = None
-    if args.damage_model is not None:
-        try:
-            from vericlaim.vision import DamagePredictor
-
-            damage_predictor = DamagePredictor(args.damage_model)
-        except ImportError:
-            parser.error("Run from the damage-model environment with torch, torchvision, Pillow and NumPy.")
-        except (OSError, ValueError, RuntimeError, KeyError) as error:
-            parser.error(f"Could not load the damage model: {error}")
+    damage_predictor = _load_damage_predictor(args.damage_model)
     fraud_model = None
     if args.fraud_model is not None:
         try:
             fraud_model = FraudModel(args.fraud_model)
             fraud_model.score(fraud_model.validate(fraud_model.describe()["example"]))
-        except ImportError:
-            parser.error("Install requirements-web-fraud.txt to run the fraud benchmark.")
-        except (OSError, ValueError, RuntimeError, KeyError) as error:
-            parser.error(f"Could not load the fraud model: {error}")
+        except (OSError, ImportError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, EOFError, UnpicklingError) as error:
+            getLogger(__name__).warning("Historical fraud benchmark unavailable (%s).", type(error).__name__)
+            fraud_model = None
     LOCAL_STATE.mkdir(exist_ok=True)
     app = create_app(
         damage_predictor, fraud_model=fraud_model,

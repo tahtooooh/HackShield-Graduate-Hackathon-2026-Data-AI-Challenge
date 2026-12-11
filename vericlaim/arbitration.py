@@ -165,8 +165,7 @@ def _decide_collision(store: dict, clauses: dict[str, dict]) -> dict:
         support = set(checks[0]["attributes"]["evidence_ids"])
         support.add(checks[0]["evidence_id"])
         reason = _build_reason(
-            "Verify the reported damage. The photo model points to a different damage type and "
-            "the historical fraud score reached its review threshold.",
+            f"Verify the reported damage. {checks[0]['claim']}",
             [item for item in store["evidences"] if item["evidence_id"] in support],
             ["C-01", "C-03"],
             clauses,

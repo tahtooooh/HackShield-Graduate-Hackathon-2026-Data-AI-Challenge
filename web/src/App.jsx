@@ -224,15 +224,13 @@ export function App() {
                     </span>
                   </label>
                   {policy && <p className="policy-note">Policy deductible <strong>€{policy.deductible_eur.toLocaleString('en-IE')}</strong></p>}
-                  {workspace.photo_enabled && (
-                    <div className="form-field full-width">
-                      <label htmlFor="reported-damage">Main damage reported (optional)</label>
-                      <select id="reported-damage" name="reported_damage" value={form.reported_damage} onChange={updateField}>
-                        <option value="">Select a damage type</option>
-                        {workspace.damage_types?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-                      </select>
-                    </div>
-                  )}
+                  <div className="form-field full-width">
+                    <label htmlFor="reported-damage">Main damage reported (optional)</label>
+                    <select id="reported-damage" name="reported_damage" value={form.reported_damage} onChange={updateField}>
+                      <option value="">Select a damage type</option>
+                      {workspace.damage_types?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                    </select>
+                  </div>
                   <label className="full-width">Incident description
                     <textarea name="description" value={form.description} onChange={updateField}
                       required maxLength={1200} rows={2} placeholder="Describe what happened and where the vehicle was damaged." />
@@ -250,8 +248,8 @@ export function App() {
                   onRemove={() => changeEstimate('none')}
                   onRestore={estimate ? () => changeEstimate('sample') : undefined} />
                 <AttachmentField title="Damage photo" accept=".jpg,.jpeg,.png" Icon={Image}
-                  help={workspace.photo_enabled ? 'Optional · JPEG or PNG, up to 8 MB' : 'Photo analysis requires a local VehiDE checkpoint.'}
-                  empty="No damage photo attached." disabled={!workspace.photo_enabled}
+                  help={workspace.photo_enabled ? 'Optional · JPEG or PNG, up to 8 MB' : 'JPEG or PNG, up to 8 MB. Uploaded photos will require manual review while photo analysis is unavailable.'}
+                  empty="No damage photo attached."
                   filename={photo?.name} source="Uploaded photo"
                   onFile={(selected) => chooseAttachment(selected, /\.(jpe?g|png)$/i,
                     'Choose a JPEG or PNG damage photo up to 8 MB.', setPhoto)}

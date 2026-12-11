@@ -63,6 +63,8 @@ class PipelineTests(unittest.TestCase):
         store = run_claim()["evidence_store"]
         # Both convenient reads and direct file opens are forbidden at this boundary.
         with (
+            patch("builtins.open", side_effect=AssertionError("Raw file access forbidden")),
+            patch("io.open", side_effect=AssertionError("Raw file access forbidden")),
             patch.object(
                 Path,
                 "read_text",
@@ -198,6 +200,25 @@ class PipelineTests(unittest.TestCase):
         store["evidences"][0]["confidence"] = 5
         with self.assertRaises(InvalidOutput):
             validate_store(store)
+
+    def test_malformed_policy_evidence_is_rejected_before_arbitration(self):
+        store = run_claim()["evidence_store"]
+        policy = next(item for item in store["evidences"] if item["attributes"]["kind"] == "policy")
+        policy["attributes"]["effective_to"] = "unknown"
+        with self.assertRaises(InvalidOutput):
+            arbitrate(store)
+
+    def test_covered_decision_must_cite_its_repair_evidence(self):
+        output = run_claim()
+        decision = output["decision"]
+        document = next(item for item in output["evidence_store"]["evidences"] if item["attributes"]["kind"] == "repair_amount")
+        evidence_id = document["evidence_id"]
+        decision["citations"].remove(evidence_id)
+        for reason in decision["reasons"]:
+            if evidence_id in reason["evidence_ids"]:
+                reason["evidence_ids"].remove(evidence_id)
+        with self.assertRaises(InvalidCitation):
+            validate_decision(decision, output["evidence_store"])
 
     def test_wrong_payment_is_rejected(self):
         output = run_claim()
