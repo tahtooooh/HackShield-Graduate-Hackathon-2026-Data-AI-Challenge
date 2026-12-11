@@ -2,16 +2,16 @@
 
 ## A remettre
 
-- [ ] depot lisible avec instructions d'installation ;
-- [ ] prototype executable sur au moins un dossier complet ;
-- [ ] schema ou contrat de l'EvidenceStore ;
-- [ ] au moins une decision avec citations verifiables ;
-- [ ] score de fraude et explication des signaux ;
-- [ ] cas d'erreur ou de revue humaine ;
-- [ ] evaluation avec protocole et chiffres ;
-- [ ] limites, cout, latence et risques ;
-- [ ] presentation de 5 a 8 minutes ;
-- [ ] aucune donnee personnelle ni secret dans le depot.
+- [x] Instructions d’installation et de démarrage dans le [README](README.md#lancer-la-démo).
+- [x] Prototype exécutable. Les deux services Docker ont été vérifiés et les quatre dossiers officiels passent.
+- [x] [Contrat JSON de l’EvidenceStore](contracts/evidence-store.schema.json).
+- [x] Décision avec citations vérifiables. Le cas couvert cite le devis, la police et les clauses C-01 et C-05.
+- [x] Score de fraude expliqué. Les règles documentaires, le score historique consultatif et les signaux photo sont affichés séparément.
+- [x] Cas d’erreur et de revue humaine. Les exemples de devis manquant et de documents contradictoires sont fournis.
+- [x] [Protocole et résultats](training/README.md#final-evaluation) sur les jeux de développement et de test final.
+- [x] Limites, coût, latence et risques documentés dans le [README](README.md#vérifier-les-cas-fournis) et le [rapport](report/APOLLO-VeriClaim-Report.pdf).
+- [ ] Présentation de 5 à 8 minutes. L’équipe a exclu la présentation de cette livraison.
+- [ ] Aucune donnée personnelle ni secret. Les identifiants d’accès restent locaux. Le PDF public contient les coordonnées de l’équipe.
 
 ## Format de demonstration
 

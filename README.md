@@ -73,6 +73,8 @@ docker compose exec web python -m vericlaim evaluate --output runs/evaluation
 
 Les quatre cas ci-dessus servent à vérifier le flux de développement. Le test final de segmentation utilise 256 autres photos VehiDE. Le modèle photo livré obtient **32,21 % d’IoU moyen** et **47,52 % de Dice moyen**, contre **24,21 %** et **37,58 %** pour le checkpoint précédent. Le modèle historique de fraude atteint **10,62 % de précision**, **86,85 % de rappel** et **18,93 % de F1** sur 4 083 dossiers de 1996. [Protocole, latences et limites](training/README.md#final-evaluation)
 
+Sur les quatre dossiers de développement, la vérification locale a mesuré **3,79 ms** en moyenne et **4,38 ms** au p95 pour le traitement seul. Les appels à des API externes coûtent **0 €** par dossier. Le coût de la machine et de l’électricité reste à mesurer.
+
 ## Tester les modèles de dommage et de fraude
 
 La section [Lancer la démo](#lancer-la-démo) charge les checkpoints de [models/](models/). Pour lancer le même prototype sans les conteneurs, utiliser Python 3.13 et Node.js 22.
