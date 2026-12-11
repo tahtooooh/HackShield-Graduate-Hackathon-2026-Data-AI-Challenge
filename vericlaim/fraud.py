@@ -3,13 +3,16 @@
 from decimal import Decimal
 import re
 
-from vericlaim.evidence import find_evidence
+from vericlaim.evidence import add_evidence, find_evidence
 from vericlaim.settings import FRAUD_REVIEW_THRESHOLD
 
 AMOUNT_MISMATCH_WEIGHT = 0.4
 EARLY_ESTIMATE_WEIGHT = 0.45
 MINIMUM_AMOUNT_DIFFERENCE = Decimal("100")
 RELATIVE_AMOUNT_TOLERANCE = Decimal("0.2")
+MINIMUM_PHOTO_COVERAGE = 0.025
+MINIMUM_PHOTO_PIXEL_SCORE = 0.55
+PHOTO_DOMINANCE_RATIO = 1.5
 
 
 _PART_TERMS = {
@@ -136,3 +139,63 @@ def assess_fraud_and_consistency(store: dict) -> None:
             "explanation": message,
             "evidence_ids": [item["evidence_id"] for item in conflicting_areas],
         }
+
+
+def assess_photo_fraud_check(store: dict) -> None:
+    """Request verification when both model signals support a photo discrepancy."""
+    events = find_evidence(store, "incident_type")
+    if not events or events[0]["attributes"]["value"] != "collision":
+        return
+
+    reports = find_evidence(store, "reported_damage")
+    photos = find_evidence(store, "damage_prediction")
+    benchmarks = find_evidence(store, "fraud_benchmark")
+    if not (reports or photos):
+        return
+
+    sources = reports + photos + benchmarks
+    historical_flag = benchmarks[0]["attributes"]["flagged"] if benchmarks else None
+    declared = reports[0]["attributes"] if len(reports) == 1 else None
+    status = "unavailable"
+    explanation = "The comparison needs one declared damage type and one analyzed photo."
+    leading = None
+    if declared and len(photos) == 1:
+        findings = photos[0]["attributes"]["findings"]
+        credible = sorted(
+            (item for item in findings
+             if item["pixel_fraction"] >= MINIMUM_PHOTO_COVERAGE
+             and item.get("mean_pixel_score", 0) >= MINIMUM_PHOTO_PIXEL_SCORE),
+            key=lambda item: item["pixel_fraction"], reverse=True,
+        )
+        if any(item["class_id"] == declared["value"] for item in credible):
+            status = "supports_report"
+            explanation = "The reported damage type appears among the photo model's stronger predictions."
+        elif credible and (
+            len(credible) == 1
+            or credible[0]["pixel_fraction"] >= PHOTO_DOMINANCE_RATIO * credible[1]["pixel_fraction"]
+        ):
+            status = "possible_mismatch"
+            leading = credible[0]
+            explanation = (
+                f"The strongest photo prediction is {leading['label'].lower()}. "
+                f"The model found no strong region for the reported {declared['label'].lower()}."
+            )
+        else:
+            status = "inconclusive"
+            explanation = "The photo model found no clear alternative to the reported damage type."
+
+    requires_review = status == "possible_mismatch" and historical_flag is True
+    add_evidence(
+        store,
+        "ev-form-photo-fraud-check",
+        "form",
+        "photo-fraud-check",
+        explanation,
+        kind="photo_fraud_check",
+        status=status,
+        reported_label=declared["label"] if declared else None,
+        leading_prediction=leading,
+        historical_flag=historical_flag,
+        requires_review=requires_review,
+        evidence_ids=[item["evidence_id"] for item in sources],
+    )

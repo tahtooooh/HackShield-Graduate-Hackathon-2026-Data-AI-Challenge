@@ -160,6 +160,19 @@ def _decide_collision(store: dict, clauses: dict[str, dict]) -> dict:
         )
         return _build_decision(store, reason)
 
+    checks = find_evidence(store, "photo_fraud_check")
+    if checks and checks[0]["attributes"]["requires_review"]:
+        support = set(checks[0]["attributes"]["evidence_ids"])
+        support.add(checks[0]["evidence_id"])
+        reason = _build_reason(
+            "Verify the reported damage. The photo model points to a different damage type and "
+            "the historical fraud score reached its review threshold.",
+            [item for item in store["evidences"] if item["evidence_id"] in support],
+            ["C-01", "C-03"],
+            clauses,
+        )
+        return _build_decision(store, reason)
+
     reason = _build_reason(
         "Collision coverage applies. The eligible repair amount is reduced by the policy deductible.",
         event + dates + policy + estimates,

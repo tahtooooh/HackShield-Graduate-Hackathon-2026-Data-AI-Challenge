@@ -6,6 +6,7 @@ __pycache__/
 .ipynb_checkpoints/
 .next/
 node_modules/
+/web/dist/
 data/raw/
 data/vehide/*
 !data/vehide/README.md

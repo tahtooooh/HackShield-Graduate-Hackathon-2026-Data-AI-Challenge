@@ -4,6 +4,7 @@ Only this part of the pipeline reads the raw claim files. SVG descriptions are
 fixture metadata; they are not the output of a damage-detection model.
 """
 
+from collections.abc import Callable
 from datetime import date
 from decimal import InvalidOperation
 from pathlib import Path
@@ -14,6 +15,7 @@ import xml.etree.ElementTree as ET
 
 from vericlaim.evidence import add_evidence, record_error
 from vericlaim.money import parse_amount
+from vericlaim.settings import DAMAGE_LABELS, PHOTO_SUFFIXES
 
 AMOUNT_PATTERN = re.compile(
     r"(?:montant total ttc|total repair amount|total amount)\s*:\s*"
@@ -57,6 +59,11 @@ def _extract_form(store: dict, claim: Any, source_ref: str) -> bool:
                 event_type = "collision"
         if event_type is not None and not isinstance(event_type, str):
             raise ValueError("Incident type must be a string.")
+        reported_damage = incident.get("reported_damage")
+        if reported_damage is not None and (
+            not isinstance(reported_damage, str) or reported_damage not in DAMAGE_LABELS
+        ):
+            raise ValueError("Choose a supported reported damage type.")
 
         amount = parse_amount(
             claim.get("estimated_amount_eur", incident.get("estimated_amount_eur"))
@@ -97,6 +104,18 @@ def _extract_form(store: dict, claim: Any, source_ref: str) -> bool:
             kind="claimed_amount",
             value=amount,
         )
+        if reported_damage is not None:
+            label, _ = DAMAGE_LABELS[reported_damage]
+            add_evidence(
+                store,
+                "ev-form-reported-damage",
+                "form",
+                f"{source_ref}#/incident/reported_damage",
+                f"The claimant reports {label.lower()} as the main damage.",
+                kind="reported_damage",
+                value=reported_damage,
+                label=label,
+            )
 
         attachments = claim.get("attachments", [])
         if not isinstance(attachments, list):
@@ -292,7 +311,34 @@ def _extract_svg_metadata(
     )
 
 
-def extract_attachments(store: dict, claim: Any, attachment_base: Path) -> None:
+def _extract_damage_photo(
+    store: dict, path: Path, index: int, reference: str, predictor: Callable[[Path], dict]
+) -> None:
+    prediction = predictor(path)
+    labels = ", ".join(item["label"] for item in prediction["findings"])
+    evidence_id = f"ev-image-{index}-damage-prediction"
+    add_evidence(
+        store,
+        evidence_id,
+        "image",
+        reference,
+        f"Model-predicted photo labels: {labels or 'no damage pixels flagged'}.",
+        confidence=prediction["mean_pixel_score"],
+        kind="damage_prediction",
+        model=prediction["model"],
+        findings=prediction["findings"],
+        mask_png=prediction["mask_png"],
+        foreground_threshold=prediction.get("foreground_threshold", 0.0),
+        confidence_method="mean of the model's highest class score across image pixels",
+    )
+
+
+def extract_attachments(
+    store: dict,
+    claim: Any,
+    attachment_base: Path,
+    damage_predictor: Callable[[Path], dict] | None = None,
+) -> None:
     """Process supported attachments and record individual failures for review."""
     attachments = claim.get("attachments", []) if isinstance(claim, dict) else []
     if not isinstance(attachments, list):
@@ -328,6 +374,8 @@ def extract_attachments(store: dict, claim: Any, attachment_base: Path) -> None:
                 _extract_repair_document(store, path, index, reference)
             elif path.suffix.lower() == ".svg":
                 _extract_svg_metadata(store, path, index, reference)
+            elif path.suffix.lower() in PHOTO_SUFFIXES and damage_predictor is not None:
+                _extract_damage_photo(store, path, index, reference, damage_predictor)
             else:
                 record_error(
                     store,

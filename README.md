@@ -40,6 +40,107 @@ un code de sortie 2 et un message JSON sur stderr. Une citation introuvable
 renvoie le statut `citation_invalid`. Une piece sans texte lisible porte
 l'etat `low_quality` et part en revue humaine.
 
+### Interface React pour les tests manuels
+
+Depuis la racine, avec l'environnement Python ci-dessus et Node.js 20.19+
+ou 22.12+ :
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+npm --prefix web ci
+npm --prefix web run build
+.\.venv\Scripts\python.exe -m vericlaim.web
+```
+
+Ouvrir [le prototype local](http://127.0.0.1:8765/). L'espace sinistre accepte
+le formulaire, un devis TXT ou PDF contenant du texte et une photo si le modele
+est charge. **Sample cases** propose les quatre cas fournis. Apres envoi, le lien
+de suivi affiche le resultat automatique ou le statut **In review**.
+
+Ouvrir [Reviewer workspace](http://127.0.0.1:8765/agent) et utiliser la cle locale
+que le serveur genere dans `runs/reviewer-key.txt` (ou `VERICLAIM_REVIEWER_KEY`
+si cette variable est definie). **Awaiting review** regroupe les dossiers en revue
+humaine ou fraude. L'agent peut lire les clauses, les preuves, les erreurs, le
+score et les signaux. Pour rendre une decision, il indique ses initiales, le
+motif communique au demandeur et au moins une preuve existante. La reponse est
+visible depuis le meme lien de suivi. **Reviewed** et **Automatic** permettent
+de consulter les decisions deja rendues. Le fichier JSON de l'agent conserve
+la decision initiale et la decision humaine avec ses citations.
+
+Par defaut, le serveur enregistre les dossiers dans `runs/claims.db` (SQLite).
+Pour utiliser PostgreSQL avec Docker, executer les commandes suivantes avant
+de demarrer le serveur Python, dans le meme terminal PowerShell :
+
+```powershell
+if (-not (Test-Path .env.vericlaim)) {
+    ('POSTGRES_PASSWORD=' + (New-Guid).Guid) | Set-Content -Encoding ascii .env.vericlaim
+}
+docker compose --env-file .env.vericlaim up -d --wait db
+$dbPassword = (Get-Content -Raw .env.vericlaim).Trim().Split('=', 2)[1]
+$dbCredential = [uri]::EscapeDataString($dbPassword)
+$env:VERICLAIM_DATABASE_URL = "postgresql+psycopg://vericlaim:$dbCredential@127.0.0.1:55432/vericlaim"
+```
+
+Le [conteneur PostgreSQL](https://hub.docker.com/_/postgres) conserve les dossiers
+dans un volume. La cle locale et le fichier `.env.vericlaim` sont ignores par Git.
+La cle partagee sert uniquement a cette demonstration locale. Le devis original
+est temporaire, les extraits sont conserves et la photo analysee est accessible
+depuis l'espace agent. Utiliser uniquement des dossiers synthetiques ou des
+images du dataset autorisees a la demonstration.
+
+Le service ecoute uniquement sur la machine locale. Pour modifier le frontend
+avec rechargement automatique, laisser le serveur Python actif, lancer
+`npm --prefix web run dev` et ouvrir le lien Vite affiche dans le terminal.
+L'interface reprend la structure du [modele Dashboard de Bootstrap](https://getbootstrap.com/docs/5.3/examples/dashboard/)
+et les principes de formulaire et recapitulatif du [GOV.UK Design System](https://design-system.service.gov.uk/patterns/check-answers/).
+
+#### Tester les modeles de dommage et de fraude
+
+Les checkpoints d'APOLLO dans [models/](models/) permettent de lancer les deux
+modeles depuis le fork. La configuration CPU ci-dessous a ete verifiee avec
+Python 3.13. Au premier lancement, TorchVision telecharge les couches figees
+de ResNet-18 depuis sa source officielle et les met en cache. Les fichiers d'entrainement originaux
+sont decrits dans [training/README.md](training/README.md).
+
+```powershell
+py -3.13 -m venv .venv-vision-torch
+.\.venv-vision-torch\Scripts\python.exe -m pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
+.\.venv-vision-torch\Scripts\python.exe -m pip install -r requirements-web-fraud.txt
+npm --prefix web ci
+npm --prefix web run build
+.\.venv-vision-torch\Scripts\python.exe -m vericlaim.web --damage-model models/damage.pt --fraud-model models/fraud.joblib
+```
+
+Choisir **Damage photo**, ajouter une photo JPEG ou PNG (8 Mo et 30 megapixels
+maximum), puis envoyer le dossier. Dans l'espace agent, **Photo analysis** affiche
+le masque predit, les categories et leur part des pixels. Les predictions sont conservees comme
+preuves exploratoires. Le modele pilote a une precision de segmentation limitee.
+
+Cocher **Run the fraud model** sous **Fraud model test** pour envoyer un profil
+historique synthetique. Les champs du profil sont modifiables. L'espace agent
+affiche **Historical fraud model**, avec le score, le seuil historique et les
+entrees utilisees. Renseigner aussi **Main damage reported** pour activer la
+comparaison avec la photo. **Photo and fraud cross-check** rapproche le libelle
+declare, les predictions visuelles et le seuil historique. Une prediction prise
+en compte couvre au moins 2,5 % des pixels et obtient un score moyen d'au moins
+0,55 dans cette zone. Si le dommage declare n'est pas soutenu et qu'une autre
+prediction domine (au moins 1,5 fois la suivante), le seuil historique atteint
+declenche une verification humaine pour un dossier autrement automatique.
+Le score documentaire garde son echelle et ses regles de revue fraude.
+Le signal combine ne suffit pas pour refuser une indemnisation.
+
+### Resultats des cas synthetiques fournis
+
+| Cas | Decision | Routage | Score documentaire |
+| --- | --- | --- | ---: |
+| `CLM-SYN-001` | Couvert | Automatique | 0,00 |
+| `CLM-SYN-002` | Indetermine | Revue humaine | 0,00 |
+| `CLM-SYN-003` | Indetermine | Revue fraude | 0,85 |
+| `CLM-SYN-004` | Non couvert | Automatique | 0,00 |
+
+Les commandes `evaluate` et `unittest` de la section installation permettent
+de reproduire ces verifications. Les quatre cas sont des cas de developpement.
+
 ### Premiers playgrounds
 
 ```powershell
@@ -96,8 +197,9 @@ Les conventions de code demandees pour la suite du projet sont dans `AGENTS.md`.
 - La recherche de clauses est une selection deterministe des identifiants du
   contrat synthetique fourni, pas un RAG general sur des contrats arbitraires.
   Les regles doivent etre adaptees et reevaluees pour tout autre contrat.
-- Les SVG sont lus uniquement comme metadonnees de demonstration. Il n'y a
-  encore ni modele de vision, ni evaluation VehiDE, ni OCR de PDF scannes.
+- Les SVG sont lus comme metadonnees de demonstration. L'analyse de photos
+  dans l'interface est optionnelle et utilise le modele U-Net pilote VehiDE.
+  Les PDF scannes ne passent pas par un OCR.
 - L'extracteur de devis reconnait les champs textuels du starter et leurs
   equivalents anglais simples ; les autres formats partent en revue humaine.
 - La confiance est un indicateur de sources, pas une probabilite calibree.

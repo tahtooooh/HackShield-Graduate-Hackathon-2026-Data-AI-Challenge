@@ -8,13 +8,13 @@ from time import perf_counter
 from typing import Any
 
 from vericlaim.arbitration import arbitrate
-from vericlaim.evidence import create_store
+from vericlaim.evidence import add_evidence, create_store
 from vericlaim.extraction import (
     extract_attachments,
     extract_contract_clauses,
     extract_form_and_policy,
 )
-from vericlaim.fraud import assess_fraud_and_consistency
+from vericlaim.fraud import assess_fraud_and_consistency, assess_photo_fraud_check
 from vericlaim.settings import FRAUD_REVIEW_THRESHOLD as FRAUD_THRESHOLD
 from vericlaim.settings import PROJECT_ROOT as ROOT
 from vericlaim.validation import InvalidOutput, validate_decision, validate_store
@@ -31,11 +31,11 @@ __all__ = [
 ]
 
 
-def _run_stage(name: str, operation: Callable[[], None], store: dict) -> dict:
+def _run_stage(name: str, operation: Callable[[], bool | None], store: dict) -> dict:
     errors_before = len(store["processing_errors"])
     started = perf_counter()
-    operation()
-    has_new_errors = len(store["processing_errors"]) > errors_before
+    completed = operation()
+    has_new_errors = completed is False or len(store["processing_errors"]) > errors_before
 
     return {
         "stage": name,
@@ -44,12 +44,34 @@ def _run_stage(name: str, operation: Callable[[], None], store: dict) -> dict:
     }
 
 
+def _record_fraud_benchmark(store: dict, predict: Callable[[], dict]) -> bool:
+    try:
+        prediction = predict()
+    except (RuntimeError, ValueError) as error:
+        add_evidence(
+            store, "ev-form-fraud-benchmark", "form", "fraud-benchmark-profile",
+            f"Historical fraud model failed: {error}", kind="fraud_benchmark_error",
+        )
+        return False
+
+    # Preserve the original historical score for the photo cross-check and audit.
+    add_evidence(
+        store, "ev-form-fraud-benchmark", "form", "fraud-benchmark-profile",
+        f"Historical fraud model returned a score of {prediction['score']:.4f}.",
+        kind="fraud_benchmark", **prediction,
+    )
+    return True
+
+
 def process_claim(
     claim: Any,
     policy: dict | None,
     attachment_base: Path,
     contract_path: Path,
     source_ref: str = "claim.json",
+    *,
+    damage_predictor: Callable[[Path], dict] | None = None,
+    fraud_predictor: Callable[[], dict] | None = None,
 ) -> dict:
     """Process a claim and return its evidence, decision, errors, and timing trace."""
     started = perf_counter()
@@ -63,7 +85,7 @@ def process_claim(
         ),
         (
             "extract_attachments",
-            partial(extract_attachments, store, claim, attachment_base),
+            partial(extract_attachments, store, claim, attachment_base, damage_predictor),
         ),
         (
             "load_synthetic_policy_clauses",
@@ -71,6 +93,9 @@ def process_claim(
         ),
         ("fraud_and_consistency", partial(assess_fraud_and_consistency, store)),
     ]
+    if fraud_predictor is not None:
+        stages.append(("fraud_benchmark", partial(_record_fraud_benchmark, store, fraud_predictor)))
+    stages.append(("photo_fraud_check", partial(assess_photo_fraud_check, store)))
     trace = [_run_stage(name, operation, store) for name, operation in stages]
 
     if store["processing_errors"] and store["consistency"]["status"] == "consistent":

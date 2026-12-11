@@ -39,9 +39,12 @@ def main() -> None:
     parser.add_argument(
         "--model", choices=("catboost", "boosting", "logistic"), default="catboost"
     )
+    parser.add_argument("--threads", type=int, default=3)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new output directory.")
+    if args.threads < 1:
+        parser.error("Choose a positive thread count.")
 
     import joblib
     import numpy as np
@@ -68,26 +71,36 @@ def main() -> None:
             raise ValueError("Each year must have both classes.")
 
     started = perf_counter()
+    candidates = []
     if args.model == "catboost":
         from catboost import CatBoostClassifier
 
-        model = CatBoostClassifier(
-            iterations=700,
-            depth=5,
-            learning_rate=0.05,
-            eval_metric="PRAUC",
-            random_seed=42,
-            thread_count=4,
-            allow_writing_files=False,
-        )
-        model.fit(
-            train[FEATURES],
-            train[TARGET],
-            cat_features=categorical,
-            eval_set=(validation[FEATURES], validation[TARGET]),
-            early_stopping_rounds=50,
-            verbose=50,
-        )
+        # Select the tree settings and stopping point on 1995 before opening the 1996 test split.
+        settings = [
+            {"depth": 4, "learning_rate": 0.05, "l2_leaf_reg": 8, "one_hot_max_size": 10},
+            {"depth": 6, "learning_rate": 0.04, "l2_leaf_reg": 6, "one_hot_max_size": 10},
+            {"depth": 5, "learning_rate": 0.04, "l2_leaf_reg": 8, "one_hot_max_size": 18},
+            {"depth": 5, "learning_rate": 0.05, "l2_leaf_reg": 8, "one_hot_max_size": 10,
+             "auto_class_weights": "Balanced"},
+        ]
+        best_ap = -1.0
+        for parameters in settings:
+            candidate = CatBoostClassifier(
+                iterations=850, eval_metric="PRAUC", random_seed=42,
+                thread_count=args.threads, allow_writing_files=False, **parameters,
+            )
+            candidate.fit(
+                train[FEATURES], train[TARGET], cat_features=categorical,
+                eval_set=(validation[FEATURES], validation[TARGET]),
+                early_stopping_rounds=65, verbose=False,
+            )
+            candidate_scores = candidate.predict_proba(validation[FEATURES])[:, 1]
+            average_precision = float(average_precision_score(validation[TARGET], candidate_scores))
+            candidates.append({**parameters, "validation_average_precision": average_precision,
+                               "trees": candidate.tree_count_})
+            print(f"CatBoost {parameters}: 1995 AP={average_precision:.4f}", flush=True)
+            if average_precision > best_ap:
+                model, best_ap = candidate, average_precision
     else:
         from sklearn.compose import ColumnTransformer
         from sklearn.ensemble import HistGradientBoostingClassifier
@@ -150,7 +163,8 @@ def main() -> None:
         out=np.zeros_like(denominator),
         where=denominator > 0,
     )
-    threshold = float(thresholds[np.argmax(f1)])
+    selected_index = int(np.argmax(f1))
+    threshold = float(thresholds[selected_index])
 
     scores = model.predict_proba(test[FEATURES])[:, 1]
     predicted = scores >= threshold
@@ -161,7 +175,7 @@ def main() -> None:
             if args.model == "catboost"
             else classifier.__class__.__name__
         ),
-        "scope": "Standalone historical tabular benchmark. VeriClaim intake lacks compatible features.",
+        "scope": "Historical claim profiles in the optional VeriClaim fraud benchmark.",
         "library_version": version(
             "catboost" if args.model == "catboost" else "scikit-learn"
         ),
@@ -170,9 +184,13 @@ def main() -> None:
             for year, frame in zip((1994, 1995, 1996), (train, validation, test))
         },
         "features": FEATURES,
+        "categories": {field: sorted(train[field].unique().tolist()) for field in categorical},
         "training_seconds": round(fit_seconds, 2),
         "threshold": threshold,
         "threshold_selection": "Maximum F1 on 1995 validation data",
+        "validation_average_precision": float(average_precision_score(validation[TARGET], validation_scores)),
+        "validation_f1_at_threshold": float(f1[selected_index]),
+        "candidate_validation_metrics": candidates,
         "test_average_precision": float(average_precision_score(labels, scores)),
         "test_positive_rate_baseline": float(labels.mean()),
         "test_roc_auc": float(roc_auc_score(labels, scores)),

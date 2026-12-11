@@ -1,0 +1,19 @@
+name: vericlaim
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: vericlaim
+      POSTGRES_USER: vericlaim
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.vericlaim}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - claims:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vericlaim -d vericlaim"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+volumes:
+  claims:

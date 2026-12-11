@@ -30,6 +30,8 @@ def add_evidence(
     source_type: str,
     source_ref: str,
     claim: str,
+    *,
+    confidence: float = 1.0,
     **attributes: Any,
 ) -> str:
     """Record one extracted fact together with its source and structured fields."""
@@ -39,7 +41,7 @@ def add_evidence(
             "source_type": source_type,
             "source_ref": source_ref,
             "claim": claim,
-            "confidence": 1.0,
+            "confidence": confidence,
             "attributes": attributes,
         }
     )

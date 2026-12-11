@@ -1,0 +1,4 @@
+-r requirements-web.txt
+joblib==1.6.0
+pandas==3.1.2
+scikit-learn==1.8.0
