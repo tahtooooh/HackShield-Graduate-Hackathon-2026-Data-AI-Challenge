@@ -3,9 +3,18 @@
 !.env.example
 __pycache__/
 .pytest_cache/
+.ipynb_checkpoints/
 .next/
 node_modules/
 data/raw/
+data/vehide/*
+!data/vehide/README.md
+.venv/
+.venv-vision*/
+/kaggle data/
+/runs/
+/report/
+/results/
 *.log
 participants-github.csv
 invite-results-*.csv

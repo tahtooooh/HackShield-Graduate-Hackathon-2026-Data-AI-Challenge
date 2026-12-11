@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VeriClaim baseline decision",
+  "type": "object",
+  "required": ["claim_id", "decision", "route", "fraud_score", "fraud_risk", "fraud_signals", "eligible_amount_eur", "citations", "clause_citations", "confidence", "needs_human_review", "explanation", "reasons"],
+  "properties": {
+    "claim_id": {"type": "string"},
+    "decision": {"enum": ["covered", "not_covered", "undetermined"]},
+    "route": {"enum": ["automatic", "human_review", "fraud_review"]},
+    "fraud_score": {"type": "number", "minimum": 0, "maximum": 1},
+    "fraud_risk": {"enum": ["low", "unknown", "high"]},
+    "fraud_signals": {"type": "array", "items": {"type": "object"}},
+    "eligible_amount_eur": {"type": ["number", "null"], "minimum": 0},
+    "citations": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^ev-[a-z0-9-]+$"}},
+    "clause_citations": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "needs_human_review": {"type": "boolean"},
+    "explanation": {"type": "string", "minLength": 1},
+    "reasons": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["text", "evidence_ids"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1},
+          "evidence_ids": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

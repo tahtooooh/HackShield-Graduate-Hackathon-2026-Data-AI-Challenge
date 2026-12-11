@@ -1,33 +1,34 @@
-# Organisation du travail dans le depot central
+# Organisation du travail dans le fork APOLLO
 
-## Acces necessaire
+L'email de clarification des organisateurs remplace les anciennes instructions
+qui demandaient un acces Write au depot central. Il faut travailler dans le
+fork du groupe, sans demander cet acces ni pousser au depot central.
 
-Un depot public permet de cloner le code, mais ne permet pas de pousser une branche. Pour pousser directement dans `BendaoudHamza/Hackathon_src`, chaque equipe doit recevoir le role **Write** comme collaborateur GitHub. Il est recommande d'ajouter un seul representant GitHub par equipe.
+## Depot et branche
 
-## Regle de branche
+- Fork : https://github.com/tahtooooh/HackShield-Graduate-Hackathon-2026-Data-AI-Challenge
+- Branche du groupe : `BRANCH_APOLLO` (nom d'equipe enregistre : APOLLO).
+- Un seul fork suffit ; son proprietaire invite les autres membres via
+  Settings > Collaborators, et ceux-ci acceptent l'invitation.
 
-Chaque equipe cree une branche depuis `main` :
-
-```powershell
-git clone https://github.com/BendaoudHamza/Hackathon_src.git
-cd Hackathon_src
-git checkout -b team-01
-```
-
-Puis elle publie sa branche :
+Pour recuperer la branche :
 
 ```powershell
-git add .
-git commit -m "Implement VeriClaim prototype"
-git push -u origin team-01
+git clone --branch BRANCH_APOLLO https://github.com/tahtooooh/HackShield-Graduate-Hackathon-2026-Data-AI-Challenge.git
+cd HackShield-Graduate-Hackathon-2026-Data-AI-Challenge
+git branch --show-current
+git remote -v
 ```
 
-Les noms recommandes sont `team-01`, `team-02`, etc. Les equipes ne doivent pas pousser directement sur `main`.
+## Avant de publier
 
-## Ce que l'organisateur doit verifier
+1. Suivre le README pour installer et executer le prototype.
+2. Executer les tests et l'evaluation synthetique ; examiner les resultats.
+3. Completer le rapport PDF avec les membres, emails, methodes, mesures et limites.
+4. Verifier les fichiers avec `git status` et `git diff` : aucune cle API,
+   donnee personnelle reelle ou image de dataset externe ne doit etre ajoutee.
+5. Commiter les fichiers utiles et pousser vers `origin BRANCH_APOLLO`.
 
-- le representant a accepte l'invitation GitHub ;
-- la branche de l'equipe existe sur le depot central ;
-- l'equipe a documente son lancement dans son README ;
-- aucune cle, donnee personnelle ou dataset interdit n'est pousse ;
-- les resultats sont fournis selon [RESULTS_EXPECTATIONS.md](RESULTS_EXPECTATIONS.md).
+Les organisateurs examinent directement le fork et la branche du groupe.
+Le README, les resultats des cas synthetiques et le rapport PDF doivent etre
+disponibles avant l'echeance indiquee dans leur email.
